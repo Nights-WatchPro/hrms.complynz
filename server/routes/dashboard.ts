@@ -146,7 +146,7 @@ r.get("/dashboard/finance", wrap(async (req, res) => {
   }
   const grossList = (comps.rows as { monthly_gross_paise: number }[]).map((x) => Number(x.monthly_gross_paise));
 
-  const cats = ["travel", "expense", "technology"];
+  const cats = ["travel", "food", "expense", "technology"];
   const reimb = months.map((m) => { const row: Record<string, number | string> = { month: m }; for (const c of cats) row[c] = claims.filter((x) => x.month === m && x.category === c && ["approved", "paid"].includes(x.status)).reduce((a, x) => a + x.amount, 0); return row; });
 
   res.json({

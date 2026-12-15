@@ -28,7 +28,7 @@ export async function placeholderValues(): Promise<Values> {
     ...committee.members.map((m) => seat(m, "Member")),
     ...(committee.external ? [seat(committee.external, "External member")] : []),
   ];
-  const r = (reimb?.settings ?? null) as { billRequiredAbovePaise?: number; managerApprovalAbovePaise?: number; ceoApprovalAbovePaise?: number; submitWithinDays?: number } | null;
+  const r = (reimb?.settings ?? null) as { billRequiredAbovePaise?: number; managerApprovalAbovePaise?: number; ceoApprovalAbovePaise?: number; submitWithinDays?: number; foodPerDayPaise?: number } | null;
   const money = (p: number | undefined) => (typeof p === "number" ? formatINR(p) : null);
   const lt = (key: string) => leave.find((l) => l.key === key);
   return {
@@ -58,6 +58,7 @@ export async function placeholderValues(): Promise<Values> {
     "leave.bereavement.days": lt("bereavement") ? days(lt("bereavement")!.annualQuotaHalfDays) : null,
     "reimbursement.bill_required_above": money(r?.billRequiredAbovePaise), "reimbursement.manager_approval_above": money(r?.managerApprovalAbovePaise),
     "reimbursement.ceo_approval_above": money(r?.ceoApprovalAbovePaise), "reimbursement.submit_within_days": typeof r?.submitWithinDays === "number" ? String(r.submitWithinDays) : null,
+    "reimbursement.food_per_day": money(r?.foodPerDayPaise),
   };
 }
 

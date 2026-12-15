@@ -11,6 +11,8 @@ export const policySchema = z.object({
   ceoApprovalAbovePaise: paise,
   submitWithinDays: z.number().int().min(0).max(365),
   cityCaps: z.record(z.string().min(1).max(60), paise).optional(),
+  foodPerDayPaise: paise.optional(),
+  hotelBreakfastIncluded: z.boolean().optional(),
 }).strict().refine((p) => p.managerApprovalAbovePaise <= p.ceoApprovalAbovePaise, { message: "Manager threshold cannot exceed the CEO threshold" });
 
 export type Tier = "finance" | "manager" | "ceo";
