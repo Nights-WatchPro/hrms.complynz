@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { openHtml } from "../lib/openHtml";
+import { downloadLetter, openHtml } from "../lib/openHtml";
 import { Card, Chip, ErrorNote, inr } from "../lib/ui";
 import { Avatar } from "../lib/Avatar";
 import { ProfileForm } from "./CompleteProfile";
@@ -98,6 +98,7 @@ export default function Profile() {
             <div key={l.id} className="pf-row">
               <Ico n="doc" /><span style={{ flex: 1 }}><b style={{ fontWeight: 600, display: "block" }}>{LABEL[l.type] ?? l.type}</b><span className="k">{l.refNo}{l.issuedAt ? ` · ${new Date(l.issuedAt).toLocaleDateString("en-IN")}` : ""}</span></span>
               <button className="gz-btn sm" aria-label={`Open ${LABEL[l.type] ?? l.type} ${l.refNo}`} onClick={() => openHtml(`/letters/${l.id}/html`).catch(setErr)}>Open</button>
+              <button className="gz-btn sm" aria-label={`Download ${LABEL[l.type] ?? l.type} ${l.refNo} as PDF`} title="Opens the print dialog: choose Save as PDF" onClick={() => downloadLetter(l.id).catch(setErr)}>Download</button>
             </div>))}
         </section>
         <section className="gz-card">

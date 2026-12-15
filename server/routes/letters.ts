@@ -9,7 +9,7 @@ import { encryptField, decryptField, hmac, maskTail, newToken } from "../lib/cry
 import { sendEmail } from "../lib/email";
 import { removeStoredFiles } from "../lib/files";
 import { renderLetter } from "../lib/letterHtml";
-import { LETTER_TYPES, COMPANY_DEFAULTS, type CompanyProfile } from "../../shared/hr/letters";
+import { LETTER_TYPES, COMPANY_DEFAULTS, letterDownloadable, letterFileName, letterLabel, type CompanyProfile } from "../../shared/hr/letters";
 import { letterContext } from "../lib/letterContext";
 import { carryOfferConsents, offerConsentRecord } from "../lib/offerConsents";
 import { CONSENT_PURPOSES } from "../../shared/hr/misc";
@@ -116,7 +116,8 @@ const letterBody = z.object({
 
 r.get("/letters", wrap(async (req, res) => {
   const q = z.object({ candidateId: z.string().uuid().optional(), employeeId: z.string().uuid().optional(), type: z.enum(LETTER_TYPES).optional(), status: z.string().max(20).optional() }).parse(req.query);
-  const scope = need(req, "letters.generate");
+  // HR admin and finance admin (super admin holds both) see every letter; finance only reads and downloads.
+  const scope = need(req, "letters.read", "all");
   const conds = [];
   if (q.candidateId) conds.push(eq(A.letters.candidateId, q.candidateId));
   if (q.employeeId) conds.push(eq(A.letters.employeeId, q.employeeId));
@@ -291,20 +292,37 @@ async function recipientName(l: typeof A.letters.$inferSelect): Promise<{ name: 
   return { name: "", email: null };
 }
 
-r.get("/letters/:id/html", wrap(async (req, res) => {
+/** Loads a letter the actor may open: HR sees every letter (drafts too, to review them); finance admin sees approved,
+ * issued and accepted letters; an employee sees their own letters once issued. Anything else is a 404. */
+async function readableLetter(req: Parameters<typeof need>[0], opts: { download: boolean }) {
   const id = idParam(req);
   const [l] = await db.select().from(A.letters).where(eq(A.letters.id, id)).limit(1);
   if (!l) throw new HttpError(404, "Not found");
-  const scope = need(req, "letters.generate");
-  const hr = scope === "all";
-  if (!hr) {
-    // Staff can read only their own issued letters.
-    if (!l.employeeId || !canAccess("own", req.actor!, l.employeeId) || l.status === "draft") throw new HttpError(404, "Not found");
-  }
-  const who = await recipientName(l);
+  const scope = need(req, "letters.read");
+  const admin = scope === "all";
+  const hr = admin && req.actor!.roles.has("hr_admin");
+  if (!admin && (!l.employeeId || !canAccess("own", req.actor!, l.employeeId))) throw new HttpError(404, "Not found");
+  // HR previews drafts on screen; downloads (and every other reader) need a CEO-approved letter.
+  if (!(hr && !opts.download) && !letterDownloadable(l.status, admin)) throw new HttpError(opts.download ? 409 : 404, opts.download ? "Only approved, issued or accepted letters can be downloaded" : "Not found");
+  return l;
+}
+async function letterHtml(l: typeof A.letters.$inferSelect, who: { name: string }) {
   const payload = (l.payload ?? {}) as Record<string, unknown>;
-  const html = renderLetter({ type: l.type, refNo: l.refNo, name: who.name, issuedAt: l.issuedAt, status: l.status, payload, approvedAt: l.approvedAt, ...(await letterContext({ type: l.type, payload, candidateId: l.candidateId, employeeId: l.employeeId, status: l.status })) });
-  res.type("html").send(html);
+  return renderLetter({ type: l.type, refNo: l.refNo, name: who.name, issuedAt: l.issuedAt, status: l.status, payload, approvedAt: l.approvedAt, ...(await letterContext({ type: l.type, payload, candidateId: l.candidateId, employeeId: l.employeeId, status: l.status })) });
+}
+
+r.get("/letters/:id/html", wrap(async (req, res) => {
+  const l = await readableLetter(req, { download: false });
+  res.type("html").send(await letterHtml(l, await recipientName(l)));
+}));
+/** The letter for saving as PDF. Same page as /html, plus a file name, and the download is audit logged. */
+r.get("/letters/:id/download", wrap(async (req, res) => {
+  const l = await readableLetter(req, { download: true });
+  const who = await recipientName(l);
+  await logAudit(req.actor!.email, "letter.download", "letter", l.id, { refNo: l.refNo, type: l.type });
+  res.setHeader("X-Letter-Filename", encodeURIComponent(letterFileName(letterLabel(l.type), who.name, l.refNo.replace(/\//g, "-"))));
+  res.setHeader("Cache-Control", "no-store");
+  res.type("html").send(await letterHtml(l, who));
 }));
 
 // ---------- acceptance link ----------

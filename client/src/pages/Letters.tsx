@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiText } from "../lib/api";
-import { openHtml } from "../lib/openHtml";
+import { downloadLetter, openHtml } from "../lib/openHtml";
 import { Card, Chip, ErrorNote, Field, Page } from "../lib/ui";
 import { DataTable, type Col } from "../lib/DataTable";
-import { COMPANY_DEFAULTS, LETTER_DEFS, LETTER_STATUS_LABEL, letterDef, letterLabel, type CompanyProfile, type LetterDef } from "../../../shared/hr/letters";
+import { COMPANY_DEFAULTS, LETTER_DEFS, LETTER_STATUS_LABEL, letterDef, letterDownloadable, letterLabel, type CompanyProfile, type LetterDef } from "../../../shared/hr/letters";
 import { TEMPLATE_PRESETS } from "../../../shared/hr/presets";
 
 type Me = { roles: string[] };
@@ -14,7 +14,7 @@ type Person = { id: string; label: string; kind: "employee" | "candidate" };
 const tone = (s: string) => (s === "issued" || s === "accepted" ? "ok" : s === "approved" ? "info" : s === "pending_approval" ? "warn" : s === "void" ? "bad" : "mute") as "ok" | "info" | "warn" | "bad" | "mute";
 const day = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "-");
 
-function Actions({ l, ceo, onDone }: { l: Letter; ceo: boolean; onDone: () => void }) {
+function Actions({ l, ceo, hr, onDone }: { l: Letter; ceo: boolean; hr: boolean; onDone: () => void }) {
   const [err, setErr] = useState<unknown>(null);
   const [mailed, setMailed] = useState<string | null>(null);
   const email = useMutation({
@@ -24,7 +24,9 @@ function Actions({ l, ceo, onDone }: { l: Letter; ceo: boolean; onDone: () => vo
   const act = useMutation({ mutationFn: (a: { path: string; body?: unknown }) => api(`/letters/${l.id}/${a.path}`, { method: "POST", body: a.body ?? {} }), onSuccess: onDone, onError: setErr });
   const go = (path: string, body?: unknown) => { setErr(null); act.mutate({ path, body }); };
   return <div className="row-gap" onClick={(e) => e.stopPropagation()}>
-    <button className="btn" onClick={() => openHtml(`/letters/${l.id}/html`)}>Open</button>
+    <button className="btn" onClick={() => openHtml(`/letters/${l.id}/html`).catch(setErr)}>Open</button>
+    {letterDownloadable(l.status, true) && <button className="btn" title="Opens the print dialog: choose Save as PDF" onClick={() => { setErr(null); downloadLetter(l.id).catch(setErr); }}>Download PDF</button>}
+    {hr && <>
     {l.status === "draft" && !ceo && <button className="btn p" disabled={act.isPending} onClick={() => go("submit")}>Send to CEO</button>}
     {ceo && (l.status === "draft" || l.status === "pending_approval") && <button className="btn p" disabled={act.isPending} onClick={() => go("approve")}>Approve</button>}
     {ceo && l.status === "pending_approval" && <button className="btn" disabled={act.isPending} onClick={() => { const note = window.prompt("What should change?"); if (note) go("reject", { note }); }}>Send back</button>}
@@ -34,15 +36,17 @@ function Actions({ l, ceo, onDone }: { l: Letter; ceo: boolean; onDone: () => vo
       <Link className="btn" href="/hiring">Share link in Hiring</Link></>}
     {["draft", "pending_approval", "approved"].includes(l.status) && <button className="btn" disabled={act.isPending} onClick={() => window.confirm("Withdraw this letter?") && go("void")}>Withdraw</button>}
     {(l.status === "draft" || l.status === "pending_approval") && <button className="btn" disabled={act.isPending} onClick={() => { if (window.confirm("Discard this draft? It is deleted so you can prepare it again.")) { setErr(null); api(`/letters/${l.id}`, { method: "DELETE" }).then(onDone, setErr); } }}>Discard draft</button>}
+    </>}
     {mailed && <span className="k" role="status">{mailed}</span>}
     <ErrorNote error={err} />
   </div>;
 }
 
-function AllLetters({ ceo, onlyPending = false }: { ceo: boolean; onlyPending?: boolean }) {
+function AllLetters({ ceo, hr = true, onlyPending = false }: { ceo: boolean; hr?: boolean; onlyPending?: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["letters-all"], queryFn: () => api<Letter[]>("/letters") });
-  const rows = (q.data ?? []).filter((l) => !onlyPending || l.status === "pending_approval" || (ceo && l.status === "draft" && false));
+  // Finance admin reads and downloads letters only, so drafts and letters still with the CEO are left out for them.
+  const rows = (q.data ?? []).filter((l) => (hr || letterDownloadable(l.status, true)) && (!onlyPending || l.status === "pending_approval"));
   const cols: Col<Letter>[] = [
     { key: "ref", label: "Reference", value: (l) => l.refNo },
     { key: "type", label: "Letter", value: (l) => letterLabel(l.type), filter: true },
@@ -51,7 +55,7 @@ function AllLetters({ ceo, onlyPending = false }: { ceo: boolean; onlyPending?: 
     { key: "status", label: "Status", value: (l) => LETTER_STATUS_LABEL[l.status] ?? l.status, filter: true, render: (l) => <><Chip tone={tone(l.status)}>{LETTER_STATUS_LABEL[l.status] ?? l.status}</Chip>{l.reviewNote && l.status === "draft" && <div className="k">CEO note: {l.reviewNote}</div>}</> },
     { key: "created", label: "Created", value: (l) => l.createdAt, render: (l) => day(l.createdAt) },
     { key: "issued", label: "Issued", value: (l) => l.issuedAt, render: (l) => day(l.issuedAt) },
-    { key: "act", label: "", value: () => null, render: (l) => <Actions l={l} ceo={ceo} onDone={() => qc.invalidateQueries({ queryKey: ["letters-all"] })} /> },
+    { key: "act", label: "", value: () => null, render: (l) => <Actions l={l} ceo={ceo} hr={hr} onDone={() => qc.invalidateQueries({ queryKey: ["letters-all"] })} /> },
   ];
   return <Card><ErrorNote error={q.error} />
     {onlyPending && <p className="k">Every letter is approved by the CEO before it can be issued. Open a letter to read it in full, then approve it or send it back with a note.</p>}
@@ -151,14 +155,17 @@ export function Company({ ceo }: { ceo: boolean }) {
 export default function Letters() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/me") });
   const ceo = !!me.data?.roles.includes("super_admin");
+  // Super admin carries hr_admin too. Finance admin without HR gets the read-only list with Open and Download.
+  const hr = !!me.data?.roles.includes("hr_admin");
   const qc = useQueryClient();
   const all = useQuery({ queryKey: ["letters-all"], queryFn: () => api<Letter[]>("/letters") });
   const pending = useMemo(() => (all.data ?? []).filter((l) => l.status === "pending_approval").length, [all.data]);
   const [tab, setTab] = useState<string>("all");
-  const tabs: [string, string][] = [["all", "All letters"], ["write", "Write a letter"], ["approve", `CEO approval${pending ? ` (${pending})` : ""}`], ["company", "Company details"]];
+  const tabs: [string, string][] = hr ? [["all", "All letters"], ["write", "Write a letter"], ["approve", `CEO approval${pending ? ` (${pending})` : ""}`], ["company", "Company details"]] : [["all", "All letters"]];
+  if (!me.data) return <Page title="Letters"><Card><p>Loading…</p></Card></Page>;
   return <Page title="Letters">
     <div className="tabs" role="tablist">{tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
-    {tab === "all" && <AllLetters ceo={ceo} />}
+    {tab === "all" && <AllLetters ceo={ceo} hr={hr} />}
     {tab === "write" && <Write onSaved={() => { qc.invalidateQueries({ queryKey: ["letters-all"] }); setTab("all"); }} />}
     {tab === "approve" && <AllLetters ceo={ceo} onlyPending />}
     {tab === "company" && <Company ceo={ceo} />}
