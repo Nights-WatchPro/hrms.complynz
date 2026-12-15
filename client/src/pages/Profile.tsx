@@ -10,7 +10,7 @@ import "../gz.css";
 
 type Me = { email: string; employeeId: string | null; roles: string[] };
 type Emp = { fullName: string; code: string; workEmail: string; designation: string | null; department: string | null; location: string | null; joiningDate: string; employmentType: string; status: string; phone?: string | null; personalEmail?: string | null; panMasked?: string | null; accountMasked?: string | null; bankName?: string | null; ifsc?: string | null; bankVerifiedAt?: string | null; managerId: string | null;
-  photoFileId: string | null; dob?: string | null; gender?: string | null; currentAddress?: string | null; emergencyContactName?: string | null; emergencyContactRelation?: string | null; emergencyContactPhone?: string | null };
+  photoFileId: string | null; dob?: string | null; actualBirthday?: string | null; gender?: string | null; currentAddress?: string | null; emergencyContactName?: string | null; emergencyContactRelation?: string | null; emergencyContactPhone?: string | null };
 const GENDER: Record<string, string> = { male: "Male", female: "Female", other: "Other", undisclosed: "Prefer not to say" };
 type Consent = { key: string; label: string; required: boolean; status: string; noticeVersion: string | null; at: string | null };
 type Letter = { id: string; type: string; refNo: string; status: string; issuedAt: string | null };
@@ -40,7 +40,7 @@ export default function Profile() {
   const e = emp.data;
   const acct = showAcct && bank.data?.accountNumber ? bank.data.accountNumber : e?.accountMasked;
   const work: Tile[] = e ? [["id", "Employee code", e.code], ["mail", "Work email", e.workEmail], ["cal", "Date of joining", fmtDate(e.joiningDate)], ["brief", "Employment type", cap(e.employmentType.replace("_", " "))], ["pin", "Location", e.location]] : [];
-  const personal: Tile[] = e ? [["cake", "Date of birth", fmtDate(e.dob)], ["user", "Gender", e.gender ? GENDER[e.gender] ?? e.gender : null], ["phone", "Phone", e.phone], ["mail", "Personal email", e.personalEmail], ["home", "Current address", e.currentAddress],
+  const personal: Tile[] = e ? [["cake", "Date of birth", fmtDate(e.dob)], ...(e.actualBirthday ? [["cake", "Actual birthday", fmtDate(e.actualBirthday)] as Tile] : []), ["user", "Gender", e.gender ? GENDER[e.gender] ?? e.gender : null], ["phone", "Phone", e.phone], ["mail", "Personal email", e.personalEmail], ["home", "Current address", e.currentAddress],
     ["heart", "Emergency contact", e.emergencyContactName ? `${e.emergencyContactName}${e.emergencyContactRelation ? ` (${e.emergencyContactRelation})` : ""}${e.emergencyContactPhone ? ` · ${e.emergencyContactPhone}` : ""}` : null],
     ["card", "PAN", e.panMasked], ["bank", "Bank account", acct ? `${e.bankName ?? ""} ${acct}`.trim() : null], ["bank", "IFSC", e.ifsc], ["bank", "Bank approval", e.accountMasked ? (e.bankVerifiedAt ? "Approved by HR" : "Waiting for HR to check your proof") : null]] : [];
   return (

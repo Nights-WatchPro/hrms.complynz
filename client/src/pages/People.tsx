@@ -12,7 +12,7 @@ type Me = { email: string; employeeId: string | null; roles: string[] };
 type Dir = { id: string; code: string; fullName: string; designation: string | null; department: string | null; workEmail: string; status?: string; managerId: string | null };
 type Detail = Dir & {
   access: string; departmentId?: string | null; designationId?: string | null; locationId?: string | null; location?: string | null; joiningDate?: string; employmentType?: string; lastWorkingDay?: string | null;
-  phone?: string | null; personalEmail?: string | null; dob?: string | null; gender?: string | null;
+  phone?: string | null; personalEmail?: string | null; dob?: string | null; actualBirthday?: string | null; gender?: string | null;
   panMasked?: string | null; accountMasked?: string | null; bankName?: string | null; ifsc?: string | null;
   bankVerifiedAt?: string | null; bankVerifiedBy?: string | null;
 };
@@ -66,11 +66,34 @@ function BankDetailsList({ filter }: { filter: string }) {
   );
 }
 
+type BdayRow = { id: string; name: string; code: string; day: string | null; usesActual: boolean; inDays: number | null; reason: string; text: string };
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** HR: whose birthday is on the Home page, and why the others are not. Day and month only. */
+function BirthdayCheck({ filter }: { filter: string }) {
+  const q = useQuery({ queryKey: ["birthday-check"], queryFn: () => api<BdayRow[]>("/celebrations/birthday-check") });
+  const rows = (q.data ?? []).filter((r) => `${r.name} ${r.code}`.toLowerCase().includes(filter.toLowerCase()));
+  const tone = (r: string) => (r === "shown" ? "ok" : r === "later" ? "mute" : "warn") as "ok" | "mute" | "warn";
+  return <>
+    <p className="k">Birthdays show on Home for the next 45 days, soonest first, only for people who chose to show theirs (asked on first sign-in, and changeable in My privacy). The actual birthday is used when one is given.</p>
+    <ErrorNote error={q.error} />
+    {q.isLoading && <p>Loading…</p>}
+    <div style={{ overflowX: "auto", marginTop: 12 }}>
+      <table className="t"><caption className="k" style={{ textAlign: "left" }}>{rows.filter((r) => r.reason === "shown").length} of {rows.length} on Home now</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Birthday</th><th scope="col">Days to go</th><th scope="col">On Home</th></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.id}><td><Link href={`/people/${r.id}`}>{r.name}</Link><span className="k" style={{ display: "block" }}>{r.code}</span></td>
+            <td>{r.day ? `${Number(r.day.slice(3))} ${MON[Number(r.day.slice(0, 2)) - 1]}` : "Not recorded"}{r.usesActual && <span className="k" style={{ display: "block" }}>Actual birthday</span>}</td>
+            <td>{r.inDays == null ? "" : r.inDays === 0 ? "Today" : r.inDays}</td>
+            <td><Chip tone={tone(r.reason)}>{r.text}</Chip></td></tr>))}</tbody></table>
+    </div>
+  </>;
+}
+
 function List({ admin }: { admin: boolean }) {
   const [, nav] = useLocation();
   const [qstr, setQstr] = useState("");
   const [adding, setAdding] = useState(false);
-  const [view, setView] = useState<"people" | "bank">("people");
+  const [view, setView] = useState<"people" | "bank" | "birthdays">("people");
   const q = useQuery({ queryKey: ["employees"], queryFn: () => api<{ scope: string; employees: Dir[] }>("/employees") });
   const rows = (q.data?.employees ?? []).filter((e) => `${e.fullName} ${e.code} ${e.workEmail} ${e.department ?? ""} ${e.designation ?? ""}`.toLowerCase().includes(qstr.toLowerCase()));
   return (
@@ -81,9 +104,10 @@ function List({ admin }: { admin: boolean }) {
           <div className="row-gap" role="group" aria-label="View" style={{ marginBottom: 12 }}>
             <button type="button" className={view === "people" ? "btn p" : "btn"} aria-pressed={view === "people"} onClick={() => setView("people")}>People</button>
             <button type="button" className={view === "bank" ? "btn p" : "btn"} aria-pressed={view === "bank"} onClick={() => setView("bank")}>Bank details</button>
+            <button type="button" className={view === "birthdays" ? "btn p" : "btn"} aria-pressed={view === "birthdays"} onClick={() => setView("birthdays")}>Birthday check</button>
           </div>)}
         <Field label={view === "bank" ? "Search by name, code, bank or IFSC" : "Search by name, code, email or department"}><input type="search" value={qstr} onChange={(e) => setQstr(e.target.value)} /></Field>
-        {view === "bank" ? <BankDetailsList filter={qstr} /> : <>
+        {view === "bank" ? <BankDetailsList filter={qstr} /> : view === "birthdays" ? <BirthdayCheck filter={qstr} /> : <>
         <ErrorNote error={q.error} />
         {q.isLoading && <p>Loading…</p>}
         <div style={{ overflowX: "auto", marginTop: 12 }}>
@@ -112,14 +136,14 @@ function AddEmployee({ onDone }: { onDone: (id: string) => void }) {
   const qc = useQueryClient();
   const refs = useRefs();
   const emps = useQuery({ queryKey: ["employees"], queryFn: () => api<{ employees: Dir[] }>("/employees") });
-  const [f, setF] = useState({ fullName: "", workEmail: "", personalEmail: "", phone: "", dob: "", gender: "", joiningDate: today(), departmentId: "", designationId: "", locationId: "", managerId: "", employmentType: "full_time", pan: "", bankName: "", accountNumber: "", accountConfirm: "", ifsc: "" });
+  const [f, setF] = useState({ fullName: "", workEmail: "", personalEmail: "", phone: "", dob: "", actualBirthday: "", gender: "", joiningDate: today(), departmentId: "", designationId: "", locationId: "", managerId: "", employmentType: "full_time", pan: "", bankName: "", accountNumber: "", accountConfirm: "", ifsc: "" });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const m = useMutation({
     mutationFn: () => {
       const mismatch = accountConfirmError(f.accountNumber, f.accountConfirm);
       if (mismatch) throw new Error(mismatch);
       const body: Record<string, unknown> = { fullName: f.fullName, workEmail: f.workEmail, joiningDate: f.joiningDate, employmentType: f.employmentType };
-      for (const k of ["personalEmail", "phone", "dob", "gender", "departmentId", "designationId", "locationId", "managerId", "pan", "bankName", "accountNumber", "ifsc"] as const) if (f[k]) body[k] = f[k];
+      for (const k of ["personalEmail", "phone", "dob", "actualBirthday", "gender", "departmentId", "designationId", "locationId", "managerId", "pan", "bankName", "accountNumber", "ifsc"] as const) if (f[k]) body[k] = f[k];
       return api<{ id: string }>("/employees", { method: "POST", body });
     },
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["employees"] }); qc.invalidateQueries({ queryKey: ["org-chart"] }); onDone(r.id); },
@@ -133,7 +157,8 @@ function AddEmployee({ onDone }: { onDone: (id: string) => void }) {
           <Field label="Work email"><input type="email" required value={f.workEmail} onChange={set("workEmail")} /></Field>
           <Field label="Personal email"><input type="email" value={f.personalEmail} onChange={set("personalEmail")} /></Field>
           <Field label="Phone"><input type="tel" value={f.phone} onChange={set("phone")} /></Field>
-          <Field label="Date of birth"><input type="date" value={f.dob} onChange={set("dob")} /></Field>
+          <Field label="Date of birth (as on documents)"><input type="date" value={f.dob} onChange={set("dob")} /></Field>
+          <Field label="Actual birthday (if different)"><input type="date" value={f.actualBirthday} onChange={set("actualBirthday")} /></Field>
           <Field label="Gender"><select value={f.gender} onChange={set("gender")}><option value="">Not stated</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option><option value="undisclosed">Prefer not to say</option></select></Field>
           <Field label="Date of joining"><input type="date" required value={f.joiningDate} onChange={set("joiningDate")} /></Field>
           <Field label="Employment type"><select value={f.employmentType} onChange={set("employmentType")}><option value="full_time">Full-time</option><option value="part_time">Part-time</option><option value="contract">Contract</option><option value="intern">Intern</option></select></Field>
@@ -198,6 +223,7 @@ function EditDetails({ d, own }: { d: Detail; own: boolean }) {
   const initial = {
     fullName: d.fullName, workEmail: d.workEmail, joiningDate: d.joiningDate ?? "", employmentType: d.employmentType ?? "full_time",
     designationId: d.designationId ?? "", departmentId: d.departmentId ?? "", locationId: d.locationId ?? "",
+    dob: d.dob ?? "", actualBirthday: d.actualBirthday ?? "",
   };
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(initial);
@@ -206,7 +232,7 @@ function EditDetails({ d, own }: { d: Detail; own: boolean }) {
   const m = useMutation({
     mutationFn: () => {
       const body: Record<string, string | null> = {};
-      for (const k of changed) body[k] = (k === "designationId" || k === "departmentId" || k === "locationId") ? f[k] || null : f[k];
+      for (const k of changed) body[k] = (k === "designationId" || k === "departmentId" || k === "locationId" || k === "dob" || k === "actualBirthday") ? f[k] || null : f[k];
       return api(`/employees/${d.id}`, { method: "PATCH", body });
     },
     onSuccess: () => { setOpen(false); for (const k of ["employee", "employees", "org-chart", "audit"]) qc.invalidateQueries({ queryKey: [k] }); },
@@ -218,7 +244,7 @@ function EditDetails({ d, own }: { d: Detail; own: boolean }) {
         <h2 style={{ margin: 0 }}>Edit details</h2>
         {!open && <button className="btn" onClick={() => { setF(initial); setOpen(true); }}>Edit</button>}
       </div>
-      <p className="k">Name, designation, department, location, work email, employment type and date of joining. Every change is recorded in the audit log with its old and new value.</p>
+      <p className="k">Name, designation, department, location, work email, employment type, date of joining, date of birth and actual birthday (used for birthday wishes when it differs from the documents). Every change is recorded in the audit log with its old and new value.</p>
       {open && (
         <form onSubmit={(e) => { e.preventDefault(); if (changed.length) m.mutate(); }}>
           <div className="grid">
@@ -229,6 +255,8 @@ function EditDetails({ d, own }: { d: Detail; own: boolean }) {
             <Field label="Work email"><input type="email" required value={f.workEmail} onChange={set("workEmail")} /></Field>
             <Field label="Employment type"><select value={f.employmentType} onChange={set("employmentType")}>{EMP_TYPES.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></Field>
             <Field label="Date of joining"><input type="date" required value={f.joiningDate} onChange={set("joiningDate")} /></Field>
+            <Field label="Date of birth (as on documents)"><input type="date" value={f.dob} onChange={set("dob")} /></Field>
+            <Field label="Actual birthday (if different)"><input type="date" value={f.actualBirthday} onChange={set("actualBirthday")} /></Field>
           </div>
           {emailChanging && <div className="note warn">Sign-in uses the work email. After saving, {own ? "you" : "this person"} must sign in with the new address, and any admin roles move to it.</div>}
           <ErrorNote error={m.error} />
@@ -374,7 +402,7 @@ function Detail({ id, admin, myId }: { id: string; admin: boolean; myId: string 
   const rows: [string, string | null | undefined][] = d ? [
     ["Employee code", d.code], ["Work email", d.workEmail], ["Date of joining", d.joiningDate], ["Employment type", d.employmentType?.replace("_", " ")], ["Location", d.location],
     ["Reports to", d.managerId ? names.get(d.managerId) ?? "…" : null], ["Last working day", d.lastWorkingDay],
-    ["Phone", d.phone], ["Personal email", d.personalEmail], ["Date of birth", d.dob], ["Gender", d.gender],
+    ["Phone", d.phone], ["Personal email", d.personalEmail], ["Date of birth", d.dob], ["Actual birthday", d.actualBirthday], ["Gender", d.gender],
   ] : [];
   return (
     <Page title={d?.fullName ?? "Person"} actions={<Link href="/people" className="btn" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>All people</Link>}>
@@ -389,7 +417,7 @@ function Detail({ id, admin, myId }: { id: string; admin: boolean; myId: string 
               {rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="k">{k}</dt><dd style={{ margin: 0 }}>{v}</dd></div>)}
             </dl>
           </Card>
-          {admin && <EditDetails key={`${d.id}:${d.designationId}:${d.departmentId}:${d.locationId}:${d.workEmail}:${d.joiningDate}:${d.employmentType}:${d.fullName}`} d={d} own={own} />}
+          {admin && <EditDetails key={`${d.id}:${d.dob}:${d.actualBirthday}:${d.designationId}:${d.departmentId}:${d.locationId}:${d.workEmail}:${d.joiningDate}:${d.employmentType}:${d.fullName}`} d={d} own={own} />}
           {(d.panMasked || d.accountMasked || d.ifsc) && (
             <Card><h2>ID and bank</h2>
               <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12, margin: 0 }}>

@@ -30,7 +30,9 @@ export const employees = pgTable("hr_employees", {
   id: id(), code: text("code").notNull().unique(), // CMPZ###
   clerkUserId: text("clerk_user_id"), workEmail: text("work_email").notNull().unique(),
   fullName: text("full_name").notNull(), personalEmail: text("personal_email"), phone: text("phone"),
-  dob: date("dob"), gender: text("gender"), joiningDate: date("joining_date").notNull(),
+  dob: date("dob"), gender: text("gender"),
+  actualBirthday: date("actual_birthday"), // optional: the day they really celebrate, when it differs from the documents. Only day and month are used.
+  joiningDate: date("joining_date").notNull(),
   departmentId: uuid("department_id").references(() => departments.id),
   designationId: uuid("designation_id").references(() => designations.id),
   locationId: uuid("location_id").references(() => locations.id),
@@ -370,3 +372,26 @@ export const compliancePriority = pgTable("hr_compliance_priority", {
   itemKey: text("item_key").primaryKey(), priority: text("priority").notNull(), // High | Medium | Low
   by: text("by_email").notNull(), updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------- birthday celebrations ----------
+/** "Party?" asks from colleagues for someone's birthday. One per person per birthday year. Only for people who chose to show their birthday. */
+export const partyAsks = pgTable("hr_party_asks", {
+  id: id(), honoreeId: uuid("honoree_id").notNull().references(() => employees.id), year: integer("year").notNull(),
+  fromEmployeeId: uuid("from_employee_id").notNull().references(() => employees.id), createdAt: created(),
+}, (t) => [uniqueIndex("hr_party_ask_uq").on(t.honoreeId, t.year, t.fromEmployeeId), index("hr_party_ask_honoree").on(t.honoreeId, t.year)]);
+
+/**
+ * A closed-group birthday celebration. Seen only by the planner and the people they invited, never HR or dashboards.
+ * When someone else plans it, the birthday person is never invited or shown it (it is a surprise).
+ */
+export const celebrations = pgTable("hr_celebrations", {
+  id: id(), honoreeId: uuid("honoree_id").notNull().references(() => employees.id), year: integer("year").notNull(),
+  plannerId: uuid("planner_id").notNull().references(() => employees.id),
+  title: text("title").notNull(), whenText: text("when_text").notNull(), place: text("place"), note: text("note"),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }), createdAt: created(),
+}, (t) => [index("hr_celebration_honoree").on(t.honoreeId, t.year)]);
+export const celebrationInvites = pgTable("hr_celebration_invites", {
+  id: id(), celebrationId: uuid("celebration_id").notNull().references(() => celebrations.id, { onDelete: "cascade" }),
+  employeeId: uuid("employee_id").notNull().references(() => employees.id), rsvp: text("rsvp").notNull().default("invited"), // invited | going | maybe | no
+  createdAt: created(),
+}, (t) => [uniqueIndex("hr_celebration_invite_uq").on(t.celebrationId, t.employeeId), index("hr_celebration_invite_emp").on(t.employeeId)]);

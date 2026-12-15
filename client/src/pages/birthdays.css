@@ -1,0 +1,36 @@
+/* Birthdays on Home. Brand blues with a gold party glow; light, dark and phone width; calm under reduced motion. */
+.bday-blast{position:relative;overflow:hidden;border-radius:22px;padding:24px;color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:20px;
+  background:linear-gradient(115deg,#00236e,#0048e4,#3b82f6,#0048e4,#00236e);background-size:300% 300%;
+  animation:bdayShift 6s ease-in-out infinite,bdayGlow 1.6s ease-in-out infinite;border:2px solid #fcd34d}
+.bday-blast>*{position:relative}
+.bday-spark{position:absolute!important;inset:0;pointer-events:none;opacity:.55;
+  background-image:radial-gradient(circle,#fde68a 1.5px,transparent 2px),radial-gradient(circle,#fff 1px,transparent 1.5px);
+  background-size:46px 46px,29px 29px;background-position:0 0,13px 17px;animation:bdayTwinkle 2.4s steps(2) infinite}
+.bday-tag{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;background:#fcd34d;color:#422006;border-radius:999px;padding:4px 12px}
+.bday-h{margin:8px 0 4px;font-size:clamp(24px,3.6vw,34px);font-weight:800;line-height:1.05;color:#fff}
+.bday-sub{margin:0;color:#dbe6ff;font-size:15px}
+.bday-actions{display:flex;gap:10px;flex-wrap:wrap}
+.bday-actions .gz-btn.on{background:#fcd34d;border-color:#fcd34d;color:#422006}
+.bday-soon,.bday-plans,.bday-ask{display:flex;flex-direction:column;gap:10px}
+.bday-item{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:16px;background:var(--gz-tint,#f0f5ff)}
+.bday-line{display:flex;gap:12px;align-items:center}
+.bday-item.near{box-shadow:inset 0 0 0 2px #fcd34d;animation:bdayNear 2s ease-in-out infinite}
+.bday-when{font-size:12px;font-weight:700;border-radius:999px;padding:4px 10px;background:var(--gz-card,#fff);color:var(--gz-ink,#0f172a);border:1px solid var(--gz-line,#e2e8f0);white-space:nowrap}
+.bday-when.hot{background:#fcd34d;border-color:#fcd34d;color:#422006}
+.bday-mini{display:flex;gap:6px;flex-wrap:wrap;padding-left:52px}
+@media (max-width:420px){.bday-mini{padding-left:0}}
+.bday-chip{font:inherit;font-size:13px;font-weight:600;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--gz-line,#cbd5e1);background:var(--gz-card,#fff);color:var(--gz-ink,#0f172a);cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.bday-chip.on{background:var(--gz-blue,#0048e4);border-color:var(--gz-blue,#0048e4);color:#fff}
+.bday-chip input{position:absolute;opacity:0;width:1px;height:1px}
+.bday-pick{display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow:auto;margin-top:8px;padding:2px}
+.bday-form{display:flex;flex-direction:column;gap:4px}
+.bday-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.bday-plan{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--gz-line,#e2e8f0)}
+[data-theme=dark] .bday-sub{color:#c7d8ff}
+[data-theme=dark] .bday-item.near{box-shadow:inset 0 0 0 2px #b45309}
+@keyframes bdayShift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@keyframes bdayGlow{0%,100%{box-shadow:0 0 0 0 rgba(252,211,77,.55),0 18px 40px -24px rgba(0,72,228,.8)}50%{box-shadow:0 0 0 8px rgba(252,211,77,0),0 18px 40px -24px rgba(0,72,228,.8)}}
+@keyframes bdayTwinkle{50%{opacity:.25}}
+@keyframes bdayNear{50%{box-shadow:inset 0 0 0 2px rgba(252,211,77,.35)}}
+@media (max-width:600px){.bday-blast{padding:18px}.bday-actions{width:100%}.bday-actions>*{flex:1 1 auto}}
+@media (prefers-reduced-motion:reduce){.bday-blast,.bday-spark,.bday-item.near{animation:none!important}}
