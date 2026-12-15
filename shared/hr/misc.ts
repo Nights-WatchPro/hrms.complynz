@@ -1,3 +1,4 @@
+import { celebrationMD, daysUntil, nextOn, BIRTHDAY_WINDOW_DAYS } from "./celebrations";
 /**
  * Next employee code after the highest one in use. Codes in `reserved` (printed on another candidate's live offer)
  * are skipped, so two open offers never carry the same code. Removing a candidate drops their reservation,
@@ -55,22 +56,19 @@ export const RESIGNATION_REASONS = [
 ] as const;
 export type ConsentPurposeKey = (typeof CONSENT_PURPOSES)[number]["key"];
 
-/** Show people with a birthday/anniversary in the next N days. Birthdays only for those who opted in. */
-export function upcomingEvents(today: string, people: { id: string; name: string; dob?: string | null; joiningDate: string; birthdayOptIn: boolean }[], days = 30) {
-  const t = new Date(today + "T00:00:00Z");
-  const out: { id: string; name: string; kind: "birthday" | "anniversary"; date: string; years?: number }[] = [];
-  const next = (md: string) => {
-    let d = new Date(`${t.getUTCFullYear()}-${md}T00:00:00Z`);
-    if (d < t) d = new Date(`${t.getUTCFullYear() + 1}-${md}T00:00:00Z`);
-    return d;
-  };
-  const within = (d: Date) => (d.getTime() - t.getTime()) / 86400000 <= days;
+/**
+ * Show people with a birthday/anniversary in the next N days (0 = today, default 45). Birthdays only for those who opted in, on their
+ * actual birthday when they gave one. Sorted by how soon they come round, so December's list does not end up after January's.
+ */
+export function upcomingEvents(today: string, people: { id: string; name: string; dob?: string | null; actualBirthday?: string | null; joiningDate: string; birthdayOptIn: boolean }[], days = BIRTHDAY_WINDOW_DAYS) {
+  const out: { id: string; name: string; kind: "birthday" | "anniversary"; date: string; inDays: number; years?: number }[] = [];
   for (const p of people) {
-    if (p.dob && p.birthdayOptIn) { const d = next(p.dob.slice(5)); if (within(d)) out.push({ id: p.id, name: p.name, kind: "birthday", date: d.toISOString().slice(5, 10) }); }
-    const a = next(p.joiningDate.slice(5)); const years = a.getUTCFullYear() - Number(p.joiningDate.slice(0, 4));
-    if (years >= 1 && within(a)) out.push({ id: p.id, name: p.name, kind: "anniversary", date: a.toISOString().slice(5, 10), years });
+    const md = celebrationMD(p.dob, p.actualBirthday);
+    if (md && p.birthdayOptIn) { const n = daysUntil(today, md); if (n <= days) out.push({ id: p.id, name: p.name, kind: "birthday", date: nextOn(today, md).slice(5), inDays: n }); }
+    const jmd = p.joiningDate.slice(5), n = daysUntil(today, jmd), years = Number(nextOn(today, jmd).slice(0, 4)) - Number(p.joiningDate.slice(0, 4));
+    if (years >= 1 && n <= days) out.push({ id: p.id, name: p.name, kind: "anniversary", date: nextOn(today, jmd).slice(5), inDays: n, years });
   }
-  return out.sort((x, y) => (x.date < y.date ? -1 : 1));
+  return out.sort((x, y) => x.inDays - y.inDays || x.name.localeCompare(y.name));
 }
 
 /** Anonymous survey results are shown only with enough responses. */

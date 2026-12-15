@@ -121,7 +121,7 @@ const work = (e: EmpRow, L: Lookups) => ({
 });
 /** Personal fields: owner and hr_admin only. */
 const personal = (e: EmpRow) => ({
-  personalEmail: e.personalEmail, phone: e.phone, dob: e.dob, gender: e.gender, currentAddress: e.currentAddress,
+  personalEmail: e.personalEmail, phone: e.phone, dob: e.dob, actualBirthday: e.actualBirthday, gender: e.gender, currentAddress: e.currentAddress,
   emergencyContactName: e.emergencyContactName, emergencyContactRelation: e.emergencyContactRelation, emergencyContactPhone: e.emergencyContactPhone,
   profileCompletedAt: e.profileCompletedAt,
 });
@@ -244,7 +244,7 @@ const domainEmail = z.string().trim().toLowerCase().email().refine((v) => v.ends
 const createEmployee = z.object({
   fullName: z.string().trim().min(1).max(160), workEmail: domainEmail,
   personalEmail: nullable(z.string().trim().toLowerCase().email()), phone: nullable(phoneField),
-  dob: nullable(isoDate), gender: nullable(z.enum(["male", "female", "other", "undisclosed"])), joiningDate: isoDate,
+  dob: nullable(isoDate), actualBirthday: nullable(isoDate), gender: nullable(z.enum(["male", "female", "other", "undisclosed"])), joiningDate: isoDate,
   departmentId: nullable(uuid), designationId: nullable(uuid), locationId: nullable(uuid), managerId: nullable(uuid),
   employmentType: z.enum(["full_time", "part_time", "contract", "intern"]).optional(),
   pan: nullable(panField), bankName: nullable(z.string().trim().max(120)), accountNumber: nullable(accountField), ifsc: nullable(ifscField),
@@ -270,7 +270,7 @@ r.post("/employees", wrap(async (req, res) => {
   // Skip codes already printed on open offers to candidates.
   const [row] = await uniq(db.insert(S.employees).values({
     code: nextEmployeeCode(codes, await reservedEmployeeCodes()), workEmail: b.workEmail, fullName: b.fullName, personalEmail: b.personalEmail ?? null, phone: b.phone ?? null,
-    dob: b.dob ?? null, gender: b.gender ?? null, joiningDate: b.joiningDate, departmentId: b.departmentId ?? null,
+    dob: b.dob ?? null, actualBirthday: b.actualBirthday ?? null, gender: b.gender ?? null, joiningDate: b.joiningDate, departmentId: b.departmentId ?? null,
     designationId: b.designationId ?? null, locationId: b.locationId ?? null, managerId: b.managerId ?? null,
     employmentType: b.employmentType ?? "full_time", panEnc: b.pan ? encryptField(b.pan) : null,
     bankName: b.bankName ?? null, accountEnc: b.accountNumber ? encryptField(b.accountNumber) : null, ifsc: b.ifsc ?? null,
@@ -282,7 +282,7 @@ r.post("/employees", wrap(async (req, res) => {
 
 const pastDate = isoDate.refine((v) => v >= "1900-01-01" && v <= istToday(), "must be a past date");
 const profileFields = {
-  dob: nullable(pastDate), gender: nullable(z.enum(["male", "female", "other", "undisclosed"])),
+  dob: nullable(pastDate), actualBirthday: nullable(isoDate), gender: nullable(z.enum(["male", "female", "other", "undisclosed"])),
   currentAddress: nullable(z.string().trim().min(1).max(500)),
   emergencyContactName: nullable(z.string().trim().min(1).max(160)), emergencyContactRelation: nullable(z.string().trim().min(1).max(60)),
   emergencyContactPhone: nullable(phoneField),
@@ -800,7 +800,7 @@ r.get("/home", wrap(async (req, res) => {
   const today = istToday();
   // All independent, so they run together instead of one after another.
   const [emps, optRows, announcements, pols, acks] = await Promise.all([
-    db.select({ id: S.employees.id, name: S.employees.fullName, dob: S.employees.dob, joiningDate: S.employees.joiningDate, photoFileId: S.employees.photoFileId })
+    db.select({ id: S.employees.id, name: S.employees.fullName, dob: S.employees.dob, actualBirthday: S.employees.actualBirthday, joiningDate: S.employees.joiningDate, photoFileId: S.employees.photoFileId })
       .from(S.employees).where(ne(S.employees.status, "exited")),
     db.select().from(S.consentEvents).where(eq(S.consentEvents.purposeKey, "show_birthday")).orderBy(desc(S.consentEvents.at)),
     db.select().from(S.announcements).orderBy(desc(S.announcements.pinned), desc(S.announcements.createdAt)).limit(5),
@@ -810,7 +810,7 @@ r.get("/home", wrap(async (req, res) => {
   const latest = new Map<string, string>();
   for (const e of optRows) if (!latest.has(e.subjectId)) latest.set(e.subjectId, e.status);
   const photo = new Map(emps.map((e) => [e.id, e.photoFileId]));
-  const events = upcomingEvents(today, emps.map((e) => ({ id: e.id, name: e.name, dob: e.dob, joiningDate: e.joiningDate, birthdayOptIn: latest.get(subjectOf(e.id)) === "granted" })), 30)
+  const events = upcomingEvents(today, emps.map((e) => ({ id: e.id, name: e.name, dob: e.dob, actualBirthday: e.actualBirthday, joiningDate: e.joiningDate, birthdayOptIn: latest.get(subjectOf(e.id)) === "granted" })))
     .map((ev) => ({ ...ev, photoFileId: photo.get(ev.id) ?? null }));
   let policiesToAck = 0;
   if (a.employeeId) {

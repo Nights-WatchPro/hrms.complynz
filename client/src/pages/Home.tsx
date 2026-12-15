@@ -8,14 +8,13 @@ import { Story, celebrate } from "../lib/gz";
 import { KudosPreview } from "./Kudos";
 import { PulseCard, CareCard } from "./Wellbeing";
 import { POLL_MS, useNewItemChime } from "../lib/sound";
+import { BirthdayBanners, ComingUp, MyPlans, ShowMyBirthdayAsk, type BdayEv } from "./Birthdays";
 import "../gz.css";
 
 type Me = { email: string; employeeId: string | null; roles: string[] };
-type Ev = { id: string; name: string; kind: string; date: string; years?: number; photoFileId?: string | null };
+type Ev = BdayEv;
 type Ann = { id: string; title: string; body: string; kind: string; pinned: boolean; createdAt: string };
 type HomeData = { today: string; birthdays: Ev[]; anniversaries: Ev[]; announcements: Ann[]; pending: { policiesToAck: number } };
-const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const dLabel = (md: string) => `${Number(md.slice(3, 5))} ${MON[Number(md.slice(0, 2)) - 1]}`;
 
 /** One-time ask for the login-count consent. It also lives in My privacy, with the other choices. */
 type Consent = { key: string; status: string };
@@ -113,9 +112,10 @@ export default function Home() {
   const h = home.data, d = t.data;
   const earned = leave.data?.balances.find((b) => b.key !== "unpaid" && b.key !== "sick") ?? leave.data?.balances[0];
   const avail = earned ? (earned.available ?? earned.entitledX2) / 2 : null;
-  const todayMD = h?.today.slice(5);
-  const bdays = (h?.birthdays ?? []).filter((b) => b.date === todayMD), annivs = (h?.anniversaries ?? []).filter((b) => b.date === todayMD);
-  const soon = [...(h?.birthdays ?? []), ...(h?.anniversaries ?? [])].filter((b) => b.date !== todayMD).slice(0, 3);
+  const myId = me.data?.employeeId ?? null;
+  const bdays = (h?.birthdays ?? []).filter((b) => b.inDays === 0), annivs = (h?.anniversaries ?? []).filter((b) => b.inDays === 0);
+  // Every birthday and anniversary in the next 45 days, soonest first (the server sorts them by days to go).
+  const soon = [...(h?.birthdays ?? []), ...(h?.anniversaries ?? [])].sort((x, y) => x.inDays - y.inDays || x.name.localeCompare(y.name));
   return (
     <div className="gz" style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <ErrorNote error={home.error ?? t.error} />
@@ -129,6 +129,8 @@ export default function Home() {
         </div>
       </div>
 
+      {h && <BirthdayBanners today={h.today} birthdays={h.birthdays} myId={myId} />}
+
       {hasEmp && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 20 }}>
         {d ? <StartMyDay t={d} /> : <div className="gz-card">Loading your day…</div>}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 12 }}>
@@ -140,15 +142,21 @@ export default function Home() {
       </div>}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 20, alignItems: "start" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         <section className="gz-card gz-pop" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between" }}><b style={{ fontSize: 16 }}>Today's moments</b><Link href="/team" style={{ fontSize: 13, fontWeight: 700 }}>Know your team</Link></div>
-          {bdays.map((b) => <Moment key={"b" + b.id} name={b.name} fileId={b.photoFileId} title={`${b.name.split(" ")[0]}'s birthday`} sub="Shown because they opted in" cta="Send wishes" href={`/kudos?to=${b.id}&value=Wishes`} bg="#f0f5ff" />)}
+          {bdays.map((b) => <Moment key={"b" + b.id} name={b.name} fileId={b.photoFileId} title={b.id === myId ? "Your birthday 🎂" : `${b.name.split(" ")[0]}'s birthday 🎂`} sub="Shown because they opted in" cta={b.id === myId ? "My wishes" : "Send wishes"} href={b.id === myId ? "/kudos" : `/kudos?to=${b.id}&value=Wishes`} bg="#f0f5ff" />)}
           {annivs.map((b) => <Moment key={"a" + b.id} name={b.name} fileId={b.photoFileId} title={`${b.name.split(" ")[0]}, ${b.years} year${b.years === 1 ? "" : "s"} here`} sub="Work anniversary" cta="Say congrats" href={`/kudos?to=${b.id}&value=Wishes`} bg="#eff6ff" />)}
           {d?.newJoiners.map((j) => <Moment key={"n" + j.id} name={j.fullName} fileId={j.photoFileId} title={`${j.fullName.split(" ")[0]} joined${j.department ? ` ${j.department}` : ""}`} sub="New here" cta="Say hi" href={`/vibe/${j.id}`} bg="#f0f5ff" />)}
           {!bdays.length && !annivs.length && !d?.newJoiners.length && <span className="k">No birthdays, anniversaries or new joiners today.</span>}
-          {soon.length > 0 && <div style={{ fontSize: 13, color: "var(--gz-mute)" }}>Coming up: {soon.map((x) => `${x.name.split(" ")[0]} (${dLabel(x.date)})`).join(", ")}</div>}
         </section>
-        <KudosPreview />
+        {h && <ComingUp events={soon} myId={myId} />}
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          {hasEmp && <MyPlans />}
+          {hasEmp && <ShowMyBirthdayAsk />}
+          <KudosPreview />
+        </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           {hasEmp && <PulseCard />}
           {hasEmp && <CareCard />}

@@ -24,6 +24,7 @@ import configMore from "./routes/configMore";
 import vibe from "./routes/vibe";
 import buzz from "./routes/buzz";
 import care from "./routes/care";
+import celebrations from "./routes/celebrations";
 
 const app = express();
 app.disable("x-powered-by");
@@ -80,6 +81,7 @@ app.use("/api", configMore);
 app.use("/api", vibe);
 app.use("/api", buzz);
 app.use("/api", care);
+app.use("/api", celebrations);
 
 // Unknown API paths answer in JSON so the app shows a readable message instead of a bare "Not Found".
 // This usually means the browser has a newer build than the running server: restart the server after deploying.

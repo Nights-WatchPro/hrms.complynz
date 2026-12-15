@@ -148,6 +148,13 @@
       "when": 1796970345076,
       "tag": "0020_offer_link_letters",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797318644260,
+      "tag": "0021_birthday_celebrations",
+      "breakpoints": true
     }
   ]
 }

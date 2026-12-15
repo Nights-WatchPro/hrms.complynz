@@ -10,11 +10,11 @@ import { accountConfirmError } from "../../../shared/hr/accountConfirm";
 import "./completeProfile.css";
 
 export type ProfileEmp = {
-  fullName: string; photoFileId: string | null; phone?: string | null; personalEmail?: string | null; dob?: string | null; gender?: string | null;
+  fullName: string; photoFileId: string | null; phone?: string | null; personalEmail?: string | null; dob?: string | null; actualBirthday?: string | null; gender?: string | null;
   currentAddress?: string | null; emergencyContactName?: string | null; emergencyContactRelation?: string | null; emergencyContactPhone?: string | null;
   bankName?: string | null; ifsc?: string | null; accountMasked?: string | null;
 };
-const TEXT = ["phone", "personalEmail", "dob", "gender", "currentAddress", "emergencyContactName", "emergencyContactRelation", "emergencyContactPhone", "bankName", "ifsc"] as const;
+const TEXT = ["phone", "personalEmail", "dob", "actualBirthday", "gender", "currentAddress", "emergencyContactName", "emergencyContactRelation", "emergencyContactPhone", "bankName", "ifsc"] as const;
 type Form = Record<(typeof TEXT)[number] | "accountNumber" | "accountConfirm", string>;
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
@@ -122,7 +122,9 @@ export function ProfileForm({ id, emp, onDone, submitLabel = "Save profile", req
       <div className="grid">
         <Field label="Mobile number"><input required type="tel" autoComplete="tel" value={f.phone} onChange={set("phone")} placeholder="+91 98765 43210" /></Field>
         <Field label="Personal email"><input required type="email" autoComplete="email" value={f.personalEmail} onChange={set("personalEmail")} /></Field>
-        <Field label="Date of birth"><input required type="date" max={today()} min="1900-01-01" value={f.dob} onChange={set("dob")} /></Field>
+        <Field label="Date of birth (as on documents)"><input required type="date" max={today()} min="1900-01-01" value={f.dob} onChange={set("dob")} /></Field>
+        <Field label="Actual birthday (optional)"><input type="date" max={today()} min="1900-01-01" value={f.actualBirthday} onChange={set("actualBirthday")} aria-describedby="actual-bday-hint" />
+          <span id="actual-bday-hint" className="k" style={{ fontSize: 12 }}>Only if you celebrate on a different day. Colleagues see the day and month, never the year.</span></Field>
         <Field label="Gender"><select required value={f.gender} onChange={set("gender")}>
           <option value="" disabled>Select</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option><option value="undisclosed">Prefer not to say</option>
         </select></Field>
