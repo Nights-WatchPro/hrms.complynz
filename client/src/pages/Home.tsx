@@ -142,6 +142,7 @@ export default function Home() {
       </div>}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 20, alignItems: "start" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         <section className="gz-card gz-pop" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between" }}><b style={{ fontSize: 16 }}>Today's moments</b><Link href="/team" style={{ fontSize: 13, fontWeight: 700 }}>Know your team</Link></div>
           {bdays.map((b) => <Moment key={"b" + b.id} name={b.name} fileId={b.photoFileId} title={b.id === myId ? "Your birthday 🎂" : `${b.name.split(" ")[0]}'s birthday 🎂`} sub="Shown because they opted in" cta={b.id === myId ? "My wishes" : "Send wishes"} href={b.id === myId ? "/kudos" : `/kudos?to=${b.id}&value=Wishes`} bg="#f0f5ff" />)}
@@ -150,6 +151,7 @@ export default function Home() {
           {!bdays.length && !annivs.length && !d?.newJoiners.length && <span className="k">No birthdays, anniversaries or new joiners today.</span>}
         </section>
         {h && <ComingUp events={soon} myId={myId} />}
+        </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           {hasEmp && <MyPlans />}
           {hasEmp && <ShowMyBirthdayAsk />}

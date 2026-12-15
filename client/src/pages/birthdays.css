@@ -11,14 +11,16 @@
 .bday-sub{margin:0;color:#dbe6ff;font-size:15px}
 .bday-actions{display:flex;gap:10px;flex-wrap:wrap}
 .bday-actions .gz-btn.on{background:#fcd34d;border-color:#fcd34d;color:#422006}
-.bday-soon,.bday-plans,.bday-ask{display:flex;flex-direction:column;gap:10px}
-.bday-item{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:16px;background:var(--gz-tint,#f0f5ff)}
-.bday-line{display:flex;gap:12px;align-items:center}
+.bday-soon,.bday-plans,.bday-ask{display:flex;flex-direction:column;gap:8px}
+.bday-item{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:14px;background:var(--gz-tint,#f0f5ff)}
+.bday-who{flex:1;min-width:0;display:flex;flex-direction:column;font-size:14px}
+.bday-who>b,.bday-who>.k{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bday-who>.k{font-size:12px}
+.bday-ico{font:inherit;font-size:16px;width:34px;height:34px;flex:none;border-radius:999px;border:1px solid var(--gz-line,#cbd5e1);background:var(--gz-card,#fff);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;padding:0}
+.bday-ico.on{background:#fcd34d;border-color:#fcd34d}
 .bday-item.near{box-shadow:inset 0 0 0 2px #fcd34d;animation:bdayNear 2s ease-in-out infinite}
-.bday-when{font-size:12px;font-weight:700;border-radius:999px;padding:4px 10px;background:var(--gz-card,#fff);color:var(--gz-ink,#0f172a);border:1px solid var(--gz-line,#e2e8f0);white-space:nowrap}
+.bday-when{font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;margin-right:4px;background:var(--gz-card,#fff);color:var(--gz-ink,#0f172a);border:1px solid var(--gz-line,#e2e8f0);white-space:nowrap}
 .bday-when.hot{background:#fcd34d;border-color:#fcd34d;color:#422006}
-.bday-mini{display:flex;gap:6px;flex-wrap:wrap;padding-left:52px}
-@media (max-width:420px){.bday-mini{padding-left:0}}
 .bday-chip{font:inherit;font-size:13px;font-weight:600;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--gz-line,#cbd5e1);background:var(--gz-card,#fff);color:var(--gz-ink,#0f172a);cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .bday-chip.on{background:var(--gz-blue,#0048e4);border-color:var(--gz-blue,#0048e4);color:#fff}
 .bday-chip input{position:absolute;opacity:0;width:1px;height:1px}

@@ -183,36 +183,37 @@ export function BirthdayBanners({ today, birthdays, myId }: { today: string; bir
   </>;
 }
 
-/** Every birthday and work anniversary in the next 45 days, soonest first. */
+/** Every birthday and work anniversary in the next 45 days, soonest first. One compact row each; the first 5, then "Show all". */
 export function ComingUp({ events, myId }: { events: BdayEv[]; myId: string | null }) {
   const soon = events.filter((e) => e.inDays > 0);
   const bdayIds = soon.filter((e) => e.kind === "birthday" && e.id !== myId).map((e) => e.id);
   const asks = usePartyAsks(bdayIds);
   const ask = usePartyAsk();
   const [plan, setPlan] = useState<BdayEv | null>(null);
+  const [all, setAll] = useState(false);
+  const shown = all ? soon : soon.slice(0, 5);
   return (
     <section className="gz-card gz-pop bday-soon">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}><b style={{ fontSize: 16 }}>Coming up</b><span className="k">Next 45 days</span></div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}><b style={{ fontSize: 16 }}>Coming up</b><span className="k">Next 45 days</span></div>
       {!soon.length && <span className="k">No birthdays or work anniversaries in the next 45 days.</span>}
-      {soon.map((e) => {
+      {shown.map((e) => {
         const bday = e.kind === "birthday", a = asks.data?.[e.id], mine = e.id === myId;
         return (
           <div key={e.kind + e.id} className={"bday-item" + (bday && e.inDays <= 7 ? " near" : "")}>
-            <div className="bday-line">
-              <Story name={e.name} fileId={e.photoFileId} size={40} />
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <b style={{ display: "block", fontSize: 14 }}>{mine ? "You" : e.name} {bday ? "🎂" : "🎉"}</b>
-                <span className="k">{bday ? "Birthday" : `${e.years} year${e.years === 1 ? "" : "s"} here`} · {dLabel(e.date)}{a?.count ? ` · ${a.count} want a party` : ""}</span>
-              </span>
-              <span className={"bday-when" + (e.inDays <= 7 ? " hot" : "")}>{when(e.inDays)}</span>
-            </div>
-            {bday && !mine && <span className="bday-mini">
-              <button className={"bday-chip" + (a?.mine ? " on" : "")} aria-pressed={!!a?.mine} title="Ask for a party" disabled={ask.isPending} onClick={() => ask.mutate({ honoreeId: e.id, ask: !a?.mine, name: e.name })}>{a?.mine ? "Party asked ✓" : "Party? 🥳"}</button>
-              <button className="bday-chip" onClick={() => setPlan(e)} aria-label={`Plan a surprise for ${first(e.name)}`}>Surprise 🤫</button>
-            </span>}
-            {!bday && <span className="bday-mini"><Link className="bday-chip" href={`/kudos?to=${e.id}&value=Wishes`}>Say congrats</Link></span>}
+            <Story name={e.name} fileId={e.photoFileId} size={36} />
+            <span className="bday-who">
+              <b>{mine ? "You" : e.name} {bday ? "🎂" : "🎉"}</b>
+              <span className="k"><span className={"bday-when" + (e.inDays <= 7 ? " hot" : "")}>{when(e.inDays)}</span> {dLabel(e.date)}{bday ? "" : ` · ${e.years} yr${e.years === 1 ? "" : "s"} here`}{a?.count ? ` · ${a.count} 🥳` : ""}</span>
+            </span>
+            {bday && !mine && <>
+              <button className={"bday-ico" + (a?.mine ? " on" : "")} aria-pressed={!!a?.mine} title={a?.mine ? "You asked for a party (tap to undo)" : "Ask for a party"} aria-label={`Ask ${first(e.name)} for a party`} disabled={ask.isPending} onClick={() => ask.mutate({ honoreeId: e.id, ask: !a?.mine, name: e.name })}>🥳</button>
+              <button className="bday-ico" title="Plan a surprise" aria-label={`Plan a surprise for ${first(e.name)}`} onClick={() => setPlan(e)}>🤫</button>
+            </>}
+            {!bday && <Link className="bday-ico" title="Say congrats" aria-label={`Say congrats to ${first(e.name)}`} href={`/kudos?to=${e.id}&value=Wishes`}>👏</Link>}
           </div>);
       })}
+      {bdayIds.length > 0 && <span className="k" style={{ fontSize: 12 }}>🥳 ask for a party · 🤫 plan a surprise (only invitees see it)</span>}
+      {soon.length > 5 && <button className="bday-chip" style={{ alignSelf: "flex-start" }} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${soon.length}`}</button>}
       <ErrorNote error={ask.error} />
       {plan && myId && <PlanModal ev={plan} myId={myId} onClose={() => setPlan(null)} />}
     </section>
