@@ -3,7 +3,7 @@ import { z } from "zod";
 import { and, desc, eq, inArray, gte, isNotNull } from "drizzle-orm";
 import { db, schema } from "../db";
 import { scopeFor, canAccess } from "../../shared/hr/access";
-import { checkClaim, type ReimbPolicy } from "../../shared/hr/reimbursement";
+import { checkClaim, isFoodClaim, type ReimbPolicy } from "../../shared/hr/reimbursement";
 import { logAudit } from "../lib/audit";
 import { saveFile, readFileBytes } from "../lib/files";
 import { HttpError, parse, wrap } from "./util";
@@ -72,10 +72,10 @@ r.post("/reimbursement/claims", wrap(async (req, res) => {
   if (Number.isNaN(Date.parse(b.expenseDate))) throw new HttpError(400, "Invalid expense date");
   const policy = await needPolicy();
   let foodClaimedSameDayPaise = 0;
-  if (b.category === "food") {
-    const sameDay = await db.select({ amountPaise: schema.reimbClaims.amountPaise, status: schema.reimbClaims.status }).from(schema.reimbClaims)
-      .where(and(eq(schema.reimbClaims.employeeId, a.employeeId), eq(schema.reimbClaims.category, "food"), eq(schema.reimbClaims.expenseDate, b.expenseDate)));
-    foodClaimedSameDayPaise = sameDay.filter((c) => c.status !== "rejected").reduce((t, c) => t + c.amountPaise, 0);
+  if (isFoodClaim(b)) {
+    const sameDay = await db.select({ category: schema.reimbClaims.category, mode: schema.reimbClaims.mode, amountPaise: schema.reimbClaims.amountPaise, status: schema.reimbClaims.status }).from(schema.reimbClaims)
+      .where(and(eq(schema.reimbClaims.employeeId, a.employeeId), eq(schema.reimbClaims.expenseDate, b.expenseDate)));
+    foodClaimedSameDayPaise = sameDay.filter((c) => c.status !== "rejected" && isFoodClaim(c)).reduce((t, c) => t + c.amountPaise, 0);
   }
   const check = checkClaim({ category: b.category, mode: b.mode, distanceKm: b.distanceKm, amountPaise: b.amountPaise, hasBill: !!b.bill, expenseDate: b.expenseDate, submittedOn: todayIst(), month: b.month, foodClaimedSameDayPaise, ownStay: b.category === "travel" && b.ownStay }, policy);
   const blocking = check.flags.filter((f) => f.blocking);

@@ -19,6 +19,8 @@ export interface ClaimInput {
 }
 export interface PolicyFlag { code: string; message: string; blocking: boolean }
 
+/** Food is its own category, or the "food" mode the published policy tells people to use. */
+export const isFoodClaim = (c: { category: string; mode?: string | null }) => c.category === "food" || c.mode?.trim().toLowerCase() === "food";
 const rupees = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 function monthEnd(month: string): string { const [y, m] = month.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); }
 function addDays(d: string, n: number): string { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
@@ -33,7 +35,7 @@ export function checkClaim(c: ClaimInput, p: ReimbPolicy): { flags: PolicyFlag[]
       if (c.amountPaise !== expected) flags.push({ code: "rate_mismatch", message: "Amount differs from the per-km rate", blocking: true });
     }
   }
-  if (c.category === "food" && p.foodPerDayPaise !== undefined) {
+  if (isFoodClaim(c) && p.foodPerDayPaise !== undefined) {
     const already = c.foodClaimedSameDayPaise ?? 0;
     const left = Math.max(0, p.foodPerDayPaise - already);
     if (c.amountPaise > left) flags.push({ code: "food_cap", message: `Food is capped at ${rupees(p.foodPerDayPaise)} a day; ${rupees(left)} is left for ${c.expenseDate}`, blocking: true });

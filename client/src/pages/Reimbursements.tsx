@@ -130,7 +130,7 @@ function Mine() {
           <Field label="Expense date"><input type="date" value={f.date} onChange={s("date")} /></Field>
           <Field label="Claim month"><input type="month" value={f.month} onChange={s("month")} /></Field>
         </div>
-        {f.category === "food" && p && <div className="note" style={{ marginBottom: 12 }}>
+        {(f.category === "food" || f.mode.trim().toLowerCase() === "food") && p && <div className="note" style={{ marginBottom: 12 }}>
           {p.foodPerDayPaise !== undefined ? <>Food on work travel is covered up to {inr(p.foodPerDayPaise)} a day, across all your food claims for that date. </> : null}
           {p.hotelBreakfastIncluded && "Breakfast comes with the company hotel (CP plan), so the allowance is for lunch, dinner and snacks."}
         </div>}

@@ -45,6 +45,8 @@ test("reimbursement: food is capped per day, own stay is flagged for finance", (
   // A second food claim the same day only gets what is left of the day's allowance.
   assert.equal(checkClaim({ ...food, amountPaise: 15000, foodClaimedSameDayPaise: 40000 }, p).flags[0].code, "food_cap");
   assert.equal(checkClaim({ ...food, amountPaise: 10000, foodClaimedSameDayPaise: 40000 }, p).flags.length, 0);
+  // The "food" mode used by the published policy counts as food too.
+  assert.equal(checkClaim({ ...food, category: "travel", mode: "food", amountPaise: 60000, hasBill: true }, p).flags[0].code, "food_cap");
   // No cap configured: nothing to check.
   assert.equal(checkClaim({ ...food, amountPaise: 90000, hasBill: true }, pol).flags.length, 0);
   const cab = { category: "travel" as const, mode: "taxi", amountPaise: 30000, hasBill: false, expenseDate: "2026-10-05", submittedOn: "2026-10-06", month: "2026-10", ownStay: true };
