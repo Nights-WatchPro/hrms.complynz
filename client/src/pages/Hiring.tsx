@@ -2,12 +2,12 @@ import { Link } from "wouter";
 import { useEffect, useRef, useState } from "react";
 import { KIND_LABEL, candidateSteps, type ChecklistItem, type LinkChecklist } from "../../../shared/hr/onboardingChecklist";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LETTER_STATUS_LABEL, letterDef } from "../../../shared/hr/letters";
+import { LETTER_STATUS_LABEL, letterDef, letterDownloadable } from "../../../shared/hr/letters";
 import { FieldInput } from "./Letters";
 import { DataTable } from "../lib/DataTable";
 import { api } from "../lib/api";
 import { Card, Chip, ErrorNote, Field, Page } from "../lib/ui";
-import { openHtml } from "../lib/openHtml";
+import { downloadLetter, openHtml } from "../lib/openHtml";
 
 type Candidate = { id: string; fullName: string; email: string; phone: string | null; position: string | null; status: string; expectedJoining: string | null };
 type Letter = { id: string; type: string; refNo: string; status: string; reviewNote?: string | null; payload?: Record<string, unknown> | null };
@@ -102,6 +102,7 @@ function Letters({ c }: { c: Candidate }) {
     }, onSuccess: refresh,
   });
   const discard = useMutation({ mutationFn: (id: string) => api(`/letters/${id}`, { method: "DELETE" }), onSuccess: refresh });
+  const dl = useMutation({ mutationFn: (id: string) => downloadLetter(id) });
   const issue = useMutation({ mutationFn: (a: { id: string; step: string }) => api(`/letters/${a.id}/${a.step}`, { method: "POST", body: {} }), onSuccess: refresh });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<{ roles: string[] }>("/me") });
   const ceo = !!me.data?.roles.includes("super_admin");
@@ -121,12 +122,13 @@ function Letters({ c }: { c: Candidate }) {
       {list.length > 0 && <div style={{ overflowX: "auto" }}><table className="t"><thead><tr><th>Letter</th><th>Ref</th><th>Status</th><th></th></tr></thead><tbody>
         {list.map((l) => <tr key={l.id}><td>{typeLabel(l.type)}</td><td>{l.refNo}</td><td><Chip tone={tone(l.status)}>{LETTER_STATUS_LABEL[l.status] ?? l.status}</Chip>{l.reviewNote && l.status === "draft" && <div className="k">CEO note: {l.reviewNote}</div>}</td>
           <td className="row-gap"><button className="btn" onClick={() => openHtml(`/letters/${l.id}/html`)}>Preview</button>
+            {letterDownloadable(l.status, true) && <button className="btn" title="Opens the print dialog: choose Save as PDF" disabled={dl.isPending} onClick={() => dl.mutate(l.id)}>Download PDF</button>}
             {(l.status === "draft" || l.status === "pending_approval") && ceo && <button className="btn p" disabled={issue.isPending} onClick={() => issue.mutate({ id: l.id, step: "approve" })}>Approve as CEO</button>}
             {l.status === "draft" && !ceo && <button className="btn p" disabled={issue.isPending} onClick={() => issue.mutate({ id: l.id, step: "submit" })}>Send to CEO</button>}
             {l.status === "approved" && <button className="btn p" disabled={issue.isPending} onClick={() => issue.mutate({ id: l.id, step: "issue" })}>Issue</button>}
             {(l.status === "draft" || l.status === "pending_approval") && <button className="btn" disabled={discard.isPending} onClick={() => { if (window.confirm(`Discard ${typeLabel(l.type)} (${l.refNo})? You can create it again below.`)) discard.mutate(l.id); }}>Discard draft</button>}</td></tr>)}
       </tbody></table></div>}
-      <ErrorNote error={issue.error ?? discard.error} />
+      <ErrorNote error={issue.error ?? discard.error ?? dl.error} />
       {issuedOffers.length > 0 && <div style={{ marginTop: 12 }}>
         <p className="k">Pick what the candidate gets. The acceptance link shows only the ticked letters, and accepting it accepts only those. Email it to {c.email}, or get the link to share yourself. Either way the candidate verifies by a code sent to {c.email}. Each click makes a new link.</p>
         {issuedOffers.length > 1 && <div className="row-gap" style={{ margin: "6px 0 10px" }}>{issuedOffers.map((l) => <label key={l.id} style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>

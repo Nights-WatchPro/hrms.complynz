@@ -50,7 +50,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     { to: "/payroll", label: "Payroll", roles: ["hr_admin", "finance_signatory"], cat: "Pay and money" },
     { to: "/full-and-final", label: "Full and final", roles: ["hr_admin"], cat: "Pay and money" },
     { to: "/compliance", label: "Compliance", roles: ["hr_admin", "finance_signatory"], cat: "Compliance and docs" },
-    { to: "/letters", label: "Letters", roles: ["hr_admin"], cat: "Compliance and docs" },
+    { to: "/letters", label: "Letters", roles: ["hr_admin", "finance_signatory"], cat: "Compliance and docs" },
     { to: "/admin/config", label: "Configuration", roles: ["hr_admin", "finance_signatory"], cat: "Settings" },
     { to: "/assets", label: "Assets", roles: ["hr_admin"], cat: "Settings" },
     { to: "/access", label: "Roles and access", roles: ["hr_admin"], cat: "Settings" },

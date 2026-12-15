@@ -8,7 +8,7 @@ export type Scope = "none" | "own" | "reports" | "all";
 export type Capability =
   | "people.read_work" | "people.write" | "id_docs.read" | "bank.read" | "comp.read" | "payroll.run" | "bank_advice.generate" | "sign.documents"
   | "attendance.read" | "leave.approve" | "calendar.configure" | "claims.read" | "claims.verify" | "claims.approve" | "policy.reimb.edit"
-  | "resign.read" | "resign.accept" | "pip.manage" | "hiring.manage" | "letters.generate" | "policies.manage" | "org.configure" | "audit.read"
+  | "resign.read" | "resign.accept" | "pip.manage" | "hiring.manage" | "letters.generate" | "letters.read" | "policies.manage" | "org.configure" | "audit.read"
   | "dashboard.people" | "dashboard.finance" | "compliance.manage" | "settings.manage";
 
 const M: Record<Capability, Partial<Record<Role, Scope>>> = {
@@ -33,6 +33,8 @@ const M: Record<Capability, Partial<Record<Role, Scope>>> = {
   "pip.manage": { hr_admin: "all", manager: "reports" },
   "hiring.manage": { hr_admin: "all" },
   "letters.generate": { hr_admin: "all" },
+  // Read and download letters: HR admin and finance admin (and super admin) for everyone; every employee for their own.
+  "letters.read": { hr_admin: "all", finance_signatory: "all", team_member: "own", manager: "own" },
   "policies.manage": { hr_admin: "all" },
   "org.configure": { hr_admin: "all" },
   "audit.read": { hr_admin: "all" },

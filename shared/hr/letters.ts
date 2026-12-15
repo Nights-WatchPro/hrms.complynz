@@ -71,3 +71,17 @@ export const COMPANY_DEFAULTS: CompanyProfile = {
 
 /** Letter statuses. Only an approved letter can be issued. */
 export const LETTER_STATUS_LABEL: Record<string, string> = { draft: "Draft", pending_approval: "Waiting for CEO approval", approved: "Approved", issued: "Issued", accepted: "Accepted", void: "Withdrawn" };
+
+/**
+ * Can this letter be opened or downloaded? Admins (HR, finance, super admin) see any letter the CEO has approved,
+ * including issued and accepted ones. An employee sees only their own letters once issued. Drafts, letters waiting
+ * for approval and withdrawn letters are never downloadable.
+ */
+export function letterDownloadable(status: string, admin: boolean): boolean {
+  return admin ? ["approved", "issued", "accepted"].includes(status) : ["issued", "accepted"].includes(status);
+}
+/** File name for a downloaded letter, e.g. "Offer letter (full) - Prudhvi Raj Natta - CMPZ-HR-2026-0012". */
+export function letterFileName(label: string, name: string, refNo: string): string {
+  const clean = (x: string) => x.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
+  return [label, name, refNo].map(clean).filter(Boolean).join(" - ").slice(0, 150) || "letter";
+}
