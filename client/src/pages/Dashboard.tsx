@@ -82,7 +82,7 @@ function FinanceTab({ range }: { range: Range }) {
   if (q.error) return <ErrorNote error={q.error} />;
   if (!q.data) return <Card><p>Loading…</p></Card>;
   const d = q.data, k = d.kpis, labels = d.payroll.map((p) => mLabel(p.month));
-  const CAT: Record<string, string> = { travel: "Travel", expense: "Expenses", technology: "Technology" };
+  const CAT: Record<string, string> = { travel: "Travel", food: "Food", expense: "Expenses", technology: "Technology" };
   return <>
     <p className="k" style={{ marginTop: -4 }}>Payroll and claims are monthly, so this tab shows every month the chosen dates touch.</p>
     <div className="dash-kpis">

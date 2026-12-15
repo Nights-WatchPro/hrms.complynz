@@ -60,6 +60,7 @@ export const PLACEHOLDERS: PlaceholderDef[] = [
   t("reimbursement.manager_approval_above", "Manager approval above", "Reimbursement", "Reimbursement policy"),
   t("reimbursement.ceo_approval_above", "CEO approval above", "Reimbursement", "Reimbursement policy"),
   t("reimbursement.submit_within_days", "Submit within (days)", "Reimbursement", "Reimbursement policy"),
+  t("reimbursement.food_per_day", "Food allowance per day", "Reimbursement", "Reimbursement policy"),
 ];
 const KNOWN = new Set(PLACEHOLDERS.map((p) => p.key));
 export const isKnownPlaceholder = (k: string) => KNOWN.has(k);

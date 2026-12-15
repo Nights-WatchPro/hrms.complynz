@@ -36,6 +36,23 @@ test("reimbursement: rate check, bill rule, approver tier, lateness", () => {
   assert.equal(checkClaim({ category: "expense", amountPaise: 1100000, hasBill: true, expenseDate: "2026-10-05", submittedOn: "2026-10-06", month: "2026-10" }, pol).approver, "ceo");
   assert.ok(checkClaim({ ...base, submittedOn: "2026-11-20" }, pol).flags.some((f) => f.code === "late"));
 });
+test("reimbursement: food is capped per day, own stay is flagged for finance", () => {
+  const p = { ...pol, foodPerDayPaise: 50000, hotelBreakfastIncluded: true };
+  const food = { category: "food" as const, amountPaise: 40000, hasBill: false, expenseDate: "2026-10-05", submittedOn: "2026-10-06", month: "2026-10" };
+  assert.equal(checkClaim(food, p).flags.length, 0);
+  assert.equal(checkClaim({ ...food, amountPaise: 50000 }, p).flags.length, 0);
+  assert.equal(checkClaim({ ...food, amountPaise: 50100 }, p).flags[0].code, "food_cap");
+  // A second food claim the same day only gets what is left of the day's allowance.
+  assert.equal(checkClaim({ ...food, amountPaise: 15000, foodClaimedSameDayPaise: 40000 }, p).flags[0].code, "food_cap");
+  assert.equal(checkClaim({ ...food, amountPaise: 10000, foodClaimedSameDayPaise: 40000 }, p).flags.length, 0);
+  // The "food" mode used by the published policy counts as food too.
+  assert.equal(checkClaim({ ...food, category: "travel", mode: "food", amountPaise: 60000, hasBill: true }, p).flags[0].code, "food_cap");
+  // No cap configured: nothing to check.
+  assert.equal(checkClaim({ ...food, amountPaise: 90000, hasBill: true }, pol).flags.length, 0);
+  const cab = { category: "travel" as const, mode: "taxi", amountPaise: 30000, hasBill: false, expenseDate: "2026-10-05", submittedOn: "2026-10-06", month: "2026-10", ownStay: true };
+  const f = checkClaim(cab, p).flags;
+  assert.equal(f.length, 1); assert.equal(f[0].code, "own_stay"); assert.equal(f[0].blocking, false);
+});
 test("bank advice validates, totals, neutralises csv formulas", () => {
   const bad = buildAdvice({ month: "2026-10", refNo: "R1", rows: [{ name: "A", bankName: "B", accountNo: "123", ifsc: "X", amountPaise: 1 }] });
   assert.equal(bad.ok, false);

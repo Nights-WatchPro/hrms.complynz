@@ -248,7 +248,7 @@ export const reimbursementPolicy = pgTable("hr_reimbursement_policy", {
   id: serial("id").primaryKey(), settings: jsonb("settings").notNull(), updatedBy: text("updated_by").notNull(), updatedAt: created(),
 });
 export const reimbClaims = pgTable("hr_reimb_claims", {
-  id: id(), employeeId: uuid("employee_id").notNull(), month: text("month").notNull(), category: text("category").notNull(), // travel|expense|technology
+  id: id(), employeeId: uuid("employee_id").notNull(), month: text("month").notNull(), category: text("category").notNull(), // travel|food|expense|technology
   mode: text("mode"), description: text("description"), distanceKm: integer("distance_km"), amountPaise: integer("amount_paise").notNull(),
   expenseDate: date("expense_date").notNull(), billFileId: uuid("bill_file_id"),
   status: text("status").notNull().default("submitted"), // submitted|verified|manager_approved|approved|rejected|paid

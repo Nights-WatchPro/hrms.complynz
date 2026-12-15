@@ -13,7 +13,7 @@ type Claim = {
 };
 type MyMonth = { month: string; totalPaise: number; approvedPaise: number; paidPaise: number; netSalaryPaise: number | null; claims: Claim[] };
 type QueueClaim = Claim & { hasBill: boolean; employee: { code: string; name: string; department: string | null }; approverTier: string | null };
-type Policy = { ratePerKmPaise: Record<string, number>; billRequiredAbovePaise: number; managerApprovalAbovePaise: number; ceoApprovalAbovePaise: number; submitWithinDays: number; cityCaps?: Record<string, number> };
+type Policy = { ratePerKmPaise: Record<string, number>; billRequiredAbovePaise: number; managerApprovalAbovePaise: number; ceoApprovalAbovePaise: number; submitWithinDays: number; cityCaps?: Record<string, number>; foodPerDayPaise?: number; hotelBreakfastIncluded?: boolean };
 type Bucket = { key: string; totalPaise: number; count: number };
 type Analytics = { months: string[]; trend: { month: string; totalPaise: number; count: number }[]; byCategory: Bucket[]; byDepartment: Bucket[]; byMode: Bucket[]; totalPaise: number; count: number };
 
@@ -67,7 +67,7 @@ function Mine() {
   const qc = useQueryClient();
   const mine = useQuery({ queryKey: ["my-reimb"], queryFn: () => api<{ months: MyMonth[] }>("/me/reimbursements") });
   const policy = useQuery({ queryKey: ["reimb-policy"], queryFn: () => api<{ configured: boolean; settings: Policy | null }>("/reimbursement/policy") });
-  const blank = { category: "expense", mode: "", description: "", distance: "", amount: "", date: today(), month: thisMonth() };
+  const blank = { category: "expense", mode: "", description: "", distance: "", amount: "", date: today(), month: thisMonth(), ownStay: "" };
   const [f, setF] = useState(blank);
   const [bill, setBill] = useState<File | null>(null);
   const [fileKey, setFileKey] = useState(0);
@@ -83,6 +83,7 @@ function Mine() {
       const body: Record<string, unknown> = { category: f.category, description: f.description, amountPaise, expenseDate: f.date, month: f.month };
       if (f.mode.trim()) body.mode = f.mode.trim();
       if (f.distance) body.distanceKm = Math.round(Number(f.distance));
+      if (f.category === "travel" && f.ownStay) body.ownStay = true;
       if (bill) body.bill = { name: bill.name, mime: bill.type, dataBase64: await fileToBase64(bill) };
       try { return await api("/reimbursement/claims", { body }); }
       catch (e) { throw e; }
@@ -122,13 +123,22 @@ function Mine() {
         {policy.data && !policy.data.configured && <div className="note warn">The reimbursement policy has not been set up yet, so claims cannot be submitted.</div>}
         {p && <p className="k">Bill required above {inr(p.billRequiredAbovePaise)}. Submit within {p.submitWithinDays} days of month end. Approval: finance up to {inr(p.managerApprovalAbovePaise)}, manager up to {inr(p.ceoApprovalAbovePaise)}, above that the CEO.</p>}
         <div className="grid">
-          <Field label="Category"><select value={f.category} onChange={s("category")}><option value="expense">Expense</option><option value="travel">Travel</option><option value="technology">Technology</option></select></Field>
+          <Field label="Category"><select value={f.category} onChange={s("category")}><option value="expense">Expense</option><option value="travel">Travel</option><option value="food">Food (on work travel)</option><option value="technology">Technology</option></select></Field>
           <Field label="Mode (e.g. two_wheeler, taxi)"><input list="reimb-modes" value={f.mode} onChange={s("mode")} /><datalist id="reimb-modes">{p && Object.keys(p.ratePerKmPaise).map((k) => <option key={k} value={k} />)}</datalist></Field>
           <Field label="Distance (km)"><input inputMode="numeric" value={f.distance} onChange={s("distance")} /></Field>
           <Field label="Amount (rupees)"><input inputMode="decimal" value={f.amount} onChange={s("amount")} /></Field>
           <Field label="Expense date"><input type="date" value={f.date} onChange={s("date")} /></Field>
           <Field label="Claim month"><input type="month" value={f.month} onChange={s("month")} /></Field>
         </div>
+        {(f.category === "food" || f.mode.trim().toLowerCase() === "food") && p && <div className="note" style={{ marginBottom: 12 }}>
+          {p.foodPerDayPaise !== undefined ? <>Food on work travel is covered up to {inr(p.foodPerDayPaise)} a day, across all your food claims for that date. </> : null}
+          {p.hotelBreakfastIncluded && "Breakfast comes with the company hotel (CP plan), so the allowance is for lunch, dinner and snacks."}
+        </div>}
+        {f.category === "travel" && <label style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 44 }}>
+          <input type="checkbox" checked={!!f.ownStay} onChange={(e) => setF({ ...f, ownStay: e.target.checked ? "1" : "" })} />
+          I stayed with family or friends instead of the company hotel on this trip
+        </label>}
+        {f.category === "travel" && f.ownStay && <div className="note" style={{ marginBottom: 12 }}>Happy you could stay close to family or friends. To keep things fair for everyone, local cab and travel are reimbursed as if you started from the company hotel, so please claim the distance or fare from the hotel to where you went.</div>}
         <Field label="Description"><textarea rows={2} value={f.description} onChange={s("description")} /></Field>
         <Field label={`Bill (PDF, PNG, JPEG or WebP)${needsBill ? " — required for this amount" : ""}`}><input key={fileKey} type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e) => setBill(e.target.files?.[0] ?? null)} /></Field>
         {expected !== null && <div className={`note ${expected === amountPaise ? "ok" : "warn"}`} style={{ marginTop: 12 }}>Policy rate: {inr(rate!)} per km, so {f.distance} km = {inr(expected)}.{expected !== amountPaise && " The amount must match."}</div>}
@@ -259,23 +269,24 @@ function AnalyticsTab() {
 export function PolicyTab({ canEdit }: { canEdit: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["reimb-policy"], queryFn: () => api<{ configured: boolean; settings: Policy | null; updatedBy?: string }>("/reimbursement/policy") });
-  const [f, setF] = useState<{ rates: string; caps: string; bill: string; mgr: string; ceo: string; days: string } | null>(null);
+  const [f, setF] = useState<{ rates: string; caps: string; bill: string; mgr: string; ceo: string; days: string; food: string; breakfast: boolean } | null>(null);
   const cur = q.data?.settings;
   const form = f ?? {
     rates: cur ? Object.entries(cur.ratePerKmPaise).map(([k, v]) => `${k},${v / 100}`).join("\n") : "",
     caps: cur?.cityCaps ? Object.entries(cur.cityCaps).map(([k, v]) => `${k},${v / 100}`).join("\n") : "",
     bill: cur ? String(cur.billRequiredAbovePaise / 100) : "", mgr: cur ? String(cur.managerApprovalAbovePaise / 100) : "", ceo: cur ? String(cur.ceoApprovalAbovePaise / 100) : "", days: cur ? String(cur.submitWithinDays) : "",
+    food: cur?.foodPerDayPaise !== undefined ? String(cur.foodPerDayPaise / 100) : "", breakfast: !!cur?.hotelBreakfastIncluded,
   };
   const parseMap = (t: string) => Object.fromEntries(t.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [k, v] = l.split(","); return [k.trim(), Math.round(Number(v) * 100)]; }));
   const save = useMutation({
     mutationFn: () => {
       const caps = parseMap(form.caps);
-      const settings: Policy = { ratePerKmPaise: parseMap(form.rates), billRequiredAbovePaise: Math.round(Number(form.bill) * 100), managerApprovalAbovePaise: Math.round(Number(form.mgr) * 100), ceoApprovalAbovePaise: Math.round(Number(form.ceo) * 100), submitWithinDays: Math.round(Number(form.days)), ...(Object.keys(caps).length ? { cityCaps: caps } : {}) };
+      const settings: Policy = { ratePerKmPaise: parseMap(form.rates), billRequiredAbovePaise: Math.round(Number(form.bill) * 100), managerApprovalAbovePaise: Math.round(Number(form.mgr) * 100), ceoApprovalAbovePaise: Math.round(Number(form.ceo) * 100), submitWithinDays: Math.round(Number(form.days)), ...(Object.keys(caps).length ? { cityCaps: caps } : {}), ...(form.food.trim() ? { foodPerDayPaise: Math.round(Number(form.food) * 100) } : {}), ...(form.breakfast ? { hotelBreakfastIncluded: true } : {}) };
       return api("/reimbursement/policy", { method: "PUT", body: { settings } });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["reimb-policy"] }); setF(null); },
   });
-  const s = (k: keyof typeof form) => (e: { target: { value: string } }) => setF({ ...form, [k]: e.target.value });
+  const s = (k: Exclude<keyof typeof form, "breakfast">) => (e: { target: { value: string } }) => setF({ ...form, [k]: e.target.value });
   return (
     <Card>
       <h2>Reimbursement policy</h2>
@@ -288,7 +299,12 @@ export function PolicyTab({ canEdit }: { canEdit: boolean }) {
         <Field label="Manager approval above (rupees)"><input inputMode="decimal" value={form.mgr} onChange={s("mgr")} disabled={!canEdit} /></Field>
         <Field label="CEO approval above (rupees)"><input inputMode="decimal" value={form.ceo} onChange={s("ceo")} disabled={!canEdit} /></Field>
         <Field label="Submit within (days after month end)"><input inputMode="numeric" value={form.days} onChange={s("days")} disabled={!canEdit} /></Field>
+        <Field label="Food on work travel, per day (rupees, blank for no cap)"><input inputMode="decimal" value={form.food} onChange={s("food")} disabled={!canEdit} /></Field>
       </div>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 44 }}>
+        <input type="checkbox" checked={form.breakfast} onChange={(e) => setF({ ...form, breakfast: e.target.checked })} disabled={!canEdit} />
+        Company hotels are booked on a CP plan (breakfast included), so breakfast is not claimed separately
+      </label>
       <Field label="City caps (optional), one per line as: city, rupees"><textarea rows={3} value={form.caps} onChange={s("caps")} disabled={!canEdit} /></Field>
       {canEdit && <div style={{ marginTop: 16 }}><button className="btn p" disabled={save.isPending || !form.bill || !form.mgr || !form.ceo || !form.days} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save policy"}</button></div>}
       <ErrorNote error={save.error} />
