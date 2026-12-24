@@ -2,7 +2,8 @@ import { Link } from "wouter";
 import { useEffect, useRef, useState } from "react";
 import { KIND_LABEL, candidateSteps, type ChecklistItem, type LinkChecklist } from "../../../shared/hr/onboardingChecklist";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LETTER_STATUS_LABEL, letterDef, letterDownloadable } from "../../../shared/hr/letters";
+import { LETTER_STATUS_LABEL, letterDef, letterDownloadable, type SignatoryRole } from "../../../shared/hr/letters";
+import { SignControls, SignStatus, SignatorySelect, waitsForSignature, type SignInfo } from "../lib/letterSign";
 import { FieldInput } from "./Letters";
 import { DataTable } from "../lib/DataTable";
 import { api } from "../lib/api";
@@ -10,7 +11,7 @@ import { Card, Chip, ErrorNote, Field, Page } from "../lib/ui";
 import { downloadLetter, openHtml } from "../lib/openHtml";
 
 type Candidate = { id: string; fullName: string; email: string; phone: string | null; position: string | null; status: string; expectedJoining: string | null };
-type Letter = { id: string; type: string; refNo: string; status: string; reviewNote?: string | null; payload?: Record<string, unknown> | null };
+type Letter = SignInfo & { id: string; type: string; refNo: string; status: string; reviewNote?: string | null; payload?: Record<string, unknown> | null };
 type Onb = { id: string; steps: string[]; expiresAt: string; completedAt: string | null; createdAt: string; checklist?: LinkChecklist | null; submission: null | {
   personal: Record<string, unknown> | null; panMasked: string | null; accountMasked: string | null; bankName: string | null; ifsc: string | null;
   documents: { fileId: string; kind: string; name: string }[]; submittedAt: string | null } };
@@ -79,6 +80,7 @@ function Letters({ c }: { c: Candidate }) {
   const letters = useQuery({ queryKey: ["letters", c.id], queryFn: () => api<Letter[]>(`/letters?candidateId=${c.id}`) });
   const [form, setForm] = useState<Record<string, unknown>>({ position: c.position ?? undefined, joiningDate: c.expectedJoining ?? undefined, templateKey: "standard", employmentType: "Full-Time, Permanent" });
   const [shared, setShared] = useState<Shared | null>(null);
+  const [signer, setSigner] = useState<SignatoryRole | null>(null);
   // Next employee code, today's date for the NDA, and what the candidate gave in onboarding (address, NDA details). Typed values win.
   useEffect(() => { api<{ values?: Record<string, unknown> }>(`/letters/prefill?candidateId=${c.id}`).then((r) => setForm((cur) => ({ ...Object.fromEntries(Object.entries(r.values ?? {}).filter(([, v]) => v != null && v !== "")), ...Object.fromEntries(Object.entries(cur).filter(([, v]) => v != null && v !== "")) }))).catch(() => {}); }, [c.id]);
   // A new offer after a withdrawal starts from the last withdrawn offer's terms, minus dates that are now stale. Typed values win.
@@ -98,7 +100,7 @@ function Letters({ c }: { c: Candidate }) {
       const payload = Object.fromEntries(Object.entries(form).filter(([, v]) => v !== undefined && v !== ""));
       // Every hire gets both formats, from one payload.
       // Only the formats that are missing (one may have been discarded).
-      for (const type of ["offer_short", "offer_full"]) if (!list.some((l) => l.type === type && l.status !== "void")) await api("/letters", { body: { type, candidateId: c.id, payload } });
+      for (const type of ["offer_short", "offer_full"]) if (!list.some((l) => l.type === type && l.status !== "void")) await api("/letters", { body: { type, candidateId: c.id, payload, signatoryRole: signer } });
     }, onSuccess: refresh,
   });
   const discard = useMutation({ mutationFn: (id: string) => api(`/letters/${id}`, { method: "DELETE" }), onSuccess: refresh });
@@ -120,12 +122,13 @@ function Letters({ c }: { c: Candidate }) {
   return (
     <Card><h2>Offer letters</h2>
       {list.length > 0 && <div style={{ overflowX: "auto" }}><table className="t"><thead><tr><th>Letter</th><th>Ref</th><th>Status</th><th></th></tr></thead><tbody>
-        {list.map((l) => <tr key={l.id}><td>{typeLabel(l.type)}</td><td>{l.refNo}</td><td><Chip tone={tone(l.status)}>{LETTER_STATUS_LABEL[l.status] ?? l.status}</Chip>{l.reviewNote && l.status === "draft" && <div className="k">CEO note: {l.reviewNote}</div>}</td>
+        {list.map((l) => <tr key={l.id}><td>{typeLabel(l.type)}</td><td>{l.refNo}</td><td><Chip tone={tone(l.status)}>{LETTER_STATUS_LABEL[l.status] ?? l.status}</Chip>{l.reviewNote && l.status === "draft" && <div className="k">CEO note: {l.reviewNote}</div>}<SignStatus l={l} /></td>
           <td className="row-gap"><button className="btn" onClick={() => openHtml(`/letters/${l.id}/html`)}>Preview</button>
             {letterDownloadable(l.status, true) && <button className="btn" title="Opens the print dialog: choose Save as PDF" disabled={dl.isPending} onClick={() => dl.mutate(l.id)}>Download PDF</button>}
             {(l.status === "draft" || l.status === "pending_approval") && ceo && <button className="btn p" disabled={issue.isPending} onClick={() => issue.mutate({ id: l.id, step: "approve" })}>Approve as CEO</button>}
             {l.status === "draft" && !ceo && <button className="btn p" disabled={issue.isPending} onClick={() => issue.mutate({ id: l.id, step: "submit" })}>Send to CEO</button>}
-            {l.status === "approved" && <button className="btn p" disabled={issue.isPending} onClick={() => issue.mutate({ id: l.id, step: "issue" })}>Issue</button>}
+            <SignControls l={l} canChoose onDone={refresh} />
+            {l.status === "approved" && !waitsForSignature(l) && <button className="btn p" disabled={issue.isPending} onClick={() => issue.mutate({ id: l.id, step: "issue" })}>Issue</button>}
             {(l.status === "draft" || l.status === "pending_approval") && <button className="btn" disabled={discard.isPending} onClick={() => { if (window.confirm(`Discard ${typeLabel(l.type)} (${l.refNo})? You can create it again below.`)) discard.mutate(l.id); }}>Discard draft</button>}</td></tr>)}
       </tbody></table></div>}
       <ErrorNote error={issue.error ?? discard.error ?? dl.error} />
@@ -144,7 +147,8 @@ function Letters({ c }: { c: Candidate }) {
       {!hasOffers && <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} style={{ marginTop: 12 }}>
         {withdrawn && <p className="note">The earlier offer was withdrawn. Check the terms below, copied from it, and create a new pair. The withdrawn letters stay above for the record.</p>}
         <p className="k">Creates both the one-page and the full offer letter from these terms. Blank fields show as highlighted placeholders. Both go to the CEO for approval before they can be issued.</p>
-        <div className="grid">{OFFER_FIELDS.map((f) => <Field key={f.key} label={f.label}><FieldInput f={f} v={form[f.key]} set={(x) => setForm({ ...form, [f.key]: x })} />{f.hint && <span className="k">{f.hint}</span>}</Field>)}</div>
+        <div className="grid">{OFFER_FIELDS.map((f) => <Field key={f.key} label={f.label}><FieldInput f={f} v={form[f.key]} set={(x) => setForm({ ...form, [f.key]: x })} />{f.hint && <span className="k">{f.hint}</span>}</Field>)}
+          <Field label="Digital signature"><SignatorySelect value={signer} onChange={setSigner} /><span className="k">Prints a green tick with the signer's name, login, date and time, and hash</span></Field></div>
         <ErrorNote error={create.error} />
         <p><button className="btn p" disabled={create.isPending}>Create both offer letters</button></p>
       </form>}

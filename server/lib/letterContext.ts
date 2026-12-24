@@ -1,8 +1,11 @@
-import { signatoryMarks, type Marks } from "./signatureMarks";
+import { signatoryMarks } from "./signatureMarks";
+import type { LetterCtx } from "./letterHtml";
+import { letterSeats } from "./letterSigners";
+import { signatureValid, type LetterSignature } from "./letterSignature";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { offerConsentRecord } from "./offerConsents";
 import { db, schema } from "../db";
-import { COMPANY_DEFAULTS, type CompanyProfile } from "../../shared/hr/letters";
+import { COMPANY_DEFAULTS, signatoryLabel, type CompanyProfile, type SignatoryRole } from "../../shared/hr/letters";
 import { TEMPLATE_PRESETS } from "../../shared/hr/presets";
 import type { ComponentDef } from "../../shared/hr/payroll";
 import { mergeParty, type NdaParty } from "../../shared/hr/ndaParty";
@@ -34,21 +37,44 @@ export async function ndaParty(candidateId?: string | null, employeeId?: string 
   );
 }
 
-/** What a letter needs besides its own payload: company details and, for offers, the salary structure. */
-export async function letterContext(l: { type: string; payload: Record<string, unknown>; candidateId?: string | null; employeeId?: string | null; status?: string }): Promise<{ company: CompanyProfile; components: ComponentDef[] | null; consentRecord?: Record<string, { granted: boolean; at: string }> | null; acceptedAt?: Date | null; marks?: Marks; party?: NdaParty | null }> {
+type LetterIn = { type: string; payload: Record<string, unknown>; refNo?: string; candidateId?: string | null; employeeId?: string | null; status?: string; signatoryRole?: SignatoryRole | null; signature?: LetterSignature | null };
+type LetterExtras = Pick<LetterCtx, "consentRecord" | "acceptedAt" | "marks" | "party" | "digital"> & { company: CompanyProfile; components: ComponentDef[] | null; name?: string };
+
+/** The digital signature block: signed (and still matching the letter), or waiting for the chosen signatory. */
+async function digitalMark(l: LetterIn): Promise<LetterCtx["digital"]> {
+  const s = l.signature;
+  if (s) return { label: signatoryLabel(s.role), name: s.name, signed: { email: s.email, at: new Date(s.at), hash: s.hash, valid: signatureValid({ type: l.type, refNo: l.refNo ?? "", payload: l.payload }, s) } };
+  if (!l.signatoryRole) return null;
+  const seat = (await letterSeats()).find((x) => x.role === l.signatoryRole);
+  return { label: signatoryLabel(l.signatoryRole), name: seat?.holder?.name ?? null, signed: null };
+}
+
+/** Company details and salary structure as they are now. A signed letter uses the copies frozen in its signature instead. */
+export async function liveLetterParts(payload: Record<string, unknown>): Promise<{ company: CompanyProfile; components: ComponentDef[] | null }> {
   const [row] = await db.select().from(schema.companyProfile).orderBy(desc(schema.companyProfile.id)).limit(1);
   const company = { ...COMPANY_DEFAULTS, ...((row?.settings ?? {}) as Partial<CompanyProfile>) };
   let components: ComponentDef[] | null = null;
-  const key = typeof l.payload.templateKey === "string" ? l.payload.templateKey : "";
+  const key = typeof payload.templateKey === "string" ? payload.templateKey : "";
   if (/^[0-9a-f-]{36}$/.test(key)) {
     const [t] = await db.select().from(schema.salaryTemplates).where(eq(schema.salaryTemplates.id, key)).limit(1);
     components = (t?.components as ComponentDef[]) ?? null;
   } else if (key) components = TEMPLATE_PRESETS.find((t) => t.key === key)?.components ?? null;
+  return { company, components };
+}
+
+/** What a letter needs besides its own payload: company details and, for offers, the salary structure. */
+export async function letterContext(l: LetterIn): Promise<LetterExtras> {
+  const snap = l.signature?.snapshot;
+  const { company, components } = snap ?? (await liveLetterParts(l.payload));
+  const base: LetterExtras = {
+    company, components, marks: await signatoryMarks(company.signatoryName), digital: await digitalMark(l),
+    party: l.type === "offer_full" ? await ndaParty(l.candidateId, l.employeeId) : null, ...(snap ? { name: snap.recipientName } : {}),
+  };
   // An accepted offer shows the consents and e-signature the candidate recorded online.
   if (l.candidateId && l.status === "accepted" && (l.type === "offer_full" || l.type === "offer_short")) {
     const ls = await db.select({ id: schema.letters.id }).from(schema.letters).where(eq(schema.letters.candidateId, l.candidateId));
     const [link] = ls.length ? await db.select({ at: schema.acceptanceLinks.acceptedAt }).from(schema.acceptanceLinks).where(and(inArray(schema.acceptanceLinks.letterId, ls.map((x) => x.id)), isNotNull(schema.acceptanceLinks.acceptedAt))).orderBy(desc(schema.acceptanceLinks.acceptedAt)).limit(1) : [];
-    return { company, components, consentRecord: await offerConsentRecord(l.candidateId), acceptedAt: link?.at ?? null, marks: await signatoryMarks(company.signatoryName), party: l.type === "offer_full" ? await ndaParty(l.candidateId, l.employeeId) : null };
+    return { ...base, consentRecord: await offerConsentRecord(l.candidateId), acceptedAt: link?.at ?? null };
   }
-  return { company, components, marks: await signatoryMarks(company.signatoryName), party: l.type === "offer_full" ? await ndaParty(l.candidateId, l.employeeId) : null };
+  return base;
 }

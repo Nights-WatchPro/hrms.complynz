@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { openHtml } from "../lib/openHtml";
+import { SignatorySelect } from "../lib/letterSign";
+import type { SignatoryRole } from "../../../shared/hr/letters";
 import { Card, Chip, ErrorNote, Field, Page, inr } from "../lib/ui";
 
 type Acc = string | { name: string; qty?: number; note?: string };
@@ -25,6 +27,7 @@ export default function Assets() {
   const [show, setShow] = useState(false);
   const [assign, setAssign] = useState<{ id: string; employeeId: string; issuedOn: string } | null>(null);
   const [ret, setRet] = useState<{ id: string; returnedOn: string; cond: string; status: string } | null>(null);
+  const [doc, setDoc] = useState<{ asset: Asset; signer: SignatoryRole | null } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["assets"] });
 
@@ -45,15 +48,15 @@ export default function Assets() {
     onSuccess: () => { setRet(null); refresh(); },
   });
   const contract = useMutation({
-    mutationFn: async (a: Asset) => {
-      const l = await api<{ id: string }>("/letters", { method: "POST", body: { type: "asset_contract", employeeId: a.assignedTo!.employeeId, payload: {
+    mutationFn: async ({ asset: a, signer }: { asset: Asset; signer: SignatoryRole | null }) => {
+      const l = await api<{ id: string }>("/letters", { method: "POST", body: { type: "asset_contract", signatoryRole: signer, employeeId: a.assignedTo!.employeeId, payload: {
         assetDescription: [a.category, a.model].filter(Boolean).join(" "), assetTag: a.tag, serialNo: a.serialNo ?? "", accessories: accText(a.accessories),
         ...(a.costPaise != null ? { assetCostPaise: a.costPaise } : {}), issuedOn: a.assignedTo!.issuedOn,
       } } });
       await openHtml(`/letters/${l.id}/html`);
       return l;
     },
-    onSuccess: () => setMsg("Asset contract letter created as a draft and opened in a new tab. Print or save it for signature."),
+    onSuccess: (_l, v) => { setDoc(null); setMsg(v.signer ? "Asset contract created as a draft and opened in a new tab. Send it to the CEO from Letters; once approved, the signatory signs it there." : "Asset contract letter created as a draft and opened in a new tab. Print or save it for signature."); },
   });
   const people = (emps.data?.employees ?? []).filter((e) => e.status !== "exited");
 
@@ -94,6 +97,15 @@ export default function Assets() {
           </form>
         </Card>
       )}
+      {doc && (
+        <Card>
+          <form onSubmit={(e) => { e.preventDefault(); contract.mutate(doc); }}>
+            <h2>Asset contract for {doc.asset.tag}</h2>
+            <div className="grid"><Field label="Digital signature"><SignatorySelect value={doc.signer} onChange={(signer) => setDoc({ ...doc, signer })} /></Field></div>
+            <div className="form-actions"><button className="btn p" disabled={contract.isPending}>Create contract</button><button type="button" className="btn" onClick={() => setDoc(null)}>Cancel</button></div>
+          </form>
+        </Card>
+      )}
       {ret && (
         <Card>
           <form onSubmit={(e) => { e.preventDefault(); doReturn.mutate(); }}>
@@ -120,10 +132,10 @@ export default function Assets() {
                 <td><Chip tone={tone(a.status)}>{a.status.replace("_", " ")}</Chip></td>
                 <td>{a.assignedTo ? <>{a.assignedTo.name}<span className="k" style={{ display: "block" }}>since {a.assignedTo.issuedOn}</span></> : ""}</td>
                 <td><div className="row-gap">
-                  {a.status === "in_stock" && <button className="btn" aria-label={`Assign ${a.tag}`} onClick={() => { setRet(null); setAssign({ id: a.id, employeeId: "", issuedOn: today() }); }}>Assign</button>}
+                  {a.status === "in_stock" && <button className="btn" aria-label={`Assign ${a.tag}`} onClick={() => { setRet(null); setDoc(null); setAssign({ id: a.id, employeeId: "", issuedOn: today() }); }}>Assign</button>}
                   {a.status === "assigned" && <>
-                    <button className="btn" aria-label={`Generate asset contract for ${a.tag}`} disabled={contract.isPending} onClick={() => { setMsg(null); contract.mutate(a); }}>Asset contract</button>
-                    <button className="btn" aria-label={`Return ${a.tag}`} onClick={() => { setAssign(null); setRet({ id: a.id, returnedOn: today(), cond: a.condition ?? "good", status: "in_stock" }); }}>Return</button>
+                    <button className="btn" aria-label={`Generate asset contract for ${a.tag}`} disabled={contract.isPending} onClick={() => { setMsg(null); setAssign(null); setRet(null); setDoc({ asset: a, signer: null }); }}>Asset contract</button>
+                    <button className="btn" aria-label={`Return ${a.tag}`} onClick={() => { setAssign(null); setDoc(null); setRet({ id: a.id, returnedOn: today(), cond: a.condition ?? "good", status: "in_stock" }); }}>Return</button>
                   </>}
                 </div></td>
               </tr>))}</tbody></table>

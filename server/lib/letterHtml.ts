@@ -20,6 +20,8 @@ export interface LetterCtx {
   acceptedAt?: Date | null;
   /** Signature and stamp of the authorised signatory (uploaded images, or the default stamp and a handwritten-style name). */
   marks?: Marks | null;
+  /** Digital signature by the HR Head, Finance Head or CEO: made, or still awaited. Null: the standard signature block. */
+  digital?: { label: string; name: string | null; signed: { email: string; at: Date; hash: string; valid: boolean } | null } | null;
   /** The employee's own details for the NDA, from their onboarding submission or employee record. */
   party?: NdaParty | null;
 }
@@ -79,7 +81,9 @@ table.kv th{width:34%}td.r,th.r{text-align:right}tr.tot td{font-weight:600;backg
 .nda h1{font-size:18px;text-align:center;color:var(--b);margin:0}.nda h2{text-align:center;color:#1c2540;font-size:14px}.nda .center{text-align:center;font-style:italic}
 .nda p.c{padding-left:0}.nda p.sub{padding-left:22px}ul{padding-left:22px;margin:6px 0}
 .draft{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:90px;font-weight:700;color:rgba(0,72,228,.07);transform:rotate(-20deg);pointer-events:none}
-h2,h3{break-after:avoid}tr,li{break-inside:avoid}.pb{break-before:page;page-break-before:always}.legal{font-size:10.5px;color:#5b6478;margin-top:26px;border-top:1px solid #d6dcea;padding-top:6px}
+h2,h3{break-after:avoid}tr,li{break-inside:avoid}.pb{break-before:page;page-break-before:always}.dsig{display:inline-flex;gap:12px;align-items:flex-start;border:1px solid #1f9d61;border-radius:8px;padding:10px 14px;margin:10px 0;font-size:12px;line-height:1.5;max-width:100%;break-inside:avoid;text-align:left}
+.dsig svg{flex:none;width:34px;height:34px}.dsig b{font-size:13px}.dsig .h{font:10.5px/1.45 ui-monospace,Menlo,Consolas,monospace;word-break:break-all}.dsig.bad{border-color:#c62828}.dsig.wait{border:1px dashed #98a2b3;color:#5b6478}.sigrow{display:flex;align-items:center;gap:18px}
+.legal{font-size:10.5px;color:#5b6478;margin-top:26px;border-top:1px solid #d6dcea;padding-top:6px}
 @media print{body{max-width:none}.page{padding:40px 48px 64px}}`;
 
 type Co = CompanyProfile;
@@ -91,7 +95,23 @@ ${ctx.status === "draft" || ctx.status === "pending_approval" ? `<div class="dra
 }
 // Until a letter is issued it is dated today; issuing stamps the real date.
 const issuedDay = (ctx: LetterCtx): Date | null => ctx.issuedAt ?? ctx.approvedAt ?? new Date(Date.now() + 330 * 60_000);
+const MARK = (color: string, path: string) => `<svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="16" fill="${color}"/><path d="${path}" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const TICK = MARK("#1f9d61", "M9.5 17.5l5 5 10-11"), CROSS = MARK("#c62828", "M11.5 11.5l11 11M22.5 11.5l-11 11");
+/** Green tick with signer, user name, IST date-time and SHA-256 hash; a waiting note until signed; a warning if the content no longer matches. */
+export function digitalHtml(d: NonNullable<LetterCtx["digital"]>): string {
+  if (!d.signed) return `<div class="dsig wait">Awaiting digital signature of the ${esc(d.label)}</div>`;
+  const { email, at, hash, valid } = d.signed;
+  const when = `${at.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })} IST`;
+  return `<div class="dsig${valid ? "" : " bad"}">${valid ? TICK : CROSS}<div>${valid ? "<b>Digitally signed</b>" : `<b style="color:#c62828">Signature not valid: this letter changed after it was signed</b>`}<br>${esc(d.name)}, ${esc(d.label)}<br>User: ${esc(email)}<br>Signed on: ${esc(when)}<br><span class="h">SHA-256: ${esc(hash)}</span></div></div>`;
+}
+/** Printed name and designation of whoever signs for the company. */
+const signer = (ctx: LetterCtx, co: Co) => (ctx.digital ? { name: ctx.digital.name ?? "", designation: ctx.digital.label } : { name: co.signatoryName, designation: co.signatoryDesignation });
 function signature(ctx: LetterCtx, co: Co, forLabel = true): string {
+  const by = signer(ctx, co);
+  if (ctx.digital) {
+    const stamp = ctx.digital.signed?.valid && ctx.marks?.stampUri ? `<img class="sig-stamp" src="${ctx.marks.stampUri}" alt="Company stamp">` : "";
+    return `<div class="sign">${forLabel ? `For ${esc(co.legalName)}<br>` : "Warm regards,<br>"}<div class="sigrow">${digitalHtml(ctx.digital)}${stamp}</div><b>${by.name ? esc(by.name) : ph("signatory name")}</b><br>${esc(by.designation)}${forLabel ? "" : `<br>${esc(co.brandName)}`}</div>`;
+  }
   const when = ctx.approvedAt && ["approved", "issued", "accepted"].includes(ctx.status) ? `<div class="e">Approved and signed electronically on ${esc(longDate(ctx.approvedAt.toISOString().slice(0, 10)))}</div>` : "";
   return `<div class="sign">${forLabel ? `For ${esc(co.legalName)}<br>` : "Warm regards,<br>"}${marksHtml(ctx.marks, co.signatoryName)}<b>${co.signatoryName ? esc(co.signatoryName) : ph("signatory name")}</b><br>${esc(co.signatoryDesignation)}${forLabel ? "" : `<br>${esc(co.brandName)}`}${when}</div>`;
 }
@@ -189,7 +209,7 @@ function ndaHtml(ctx: LetterCtx, co: Co): string {
   if (inList) out += "</ul>";
   const line = "__________________________";
   out += `<h3>EXECUTION</h3><p>IN WITNESS WHEREOF, the Parties hereto have executed this Agreement on the day, month and year first hereinabove written.</p>
-<table><tr><th>Details of employer</th><th>Details of employee</th></tr><tr><td>Name: ${co.signatoryName ? esc(co.signatoryName) : line}<br>Designation: ${esc(co.signatoryDesignation)}<br>Date: ${esc(`${signedOn.day} ${signedOn.month} ${signedOn.year}`)}<br>Place: ${place ? esc(place) : line}<br>Signature: ${marksHtml(ctx.marks, co.signatoryName) || line}</td>
+<table><tr><th>Details of employer</th><th>Details of employee</th></tr><tr><td>Name: ${signer(ctx, co).name ? esc(signer(ctx, co).name) : line}<br>Designation: ${esc(signer(ctx, co).designation)}<br>Date: ${esc(`${signedOn.day} ${signedOn.month} ${signedOn.year}`)}<br>Place: ${place ? esc(place) : line}<br>Signature: ${ctx.digital ? digitalHtml(ctx.digital) : marksHtml(ctx.marks, co.signatoryName) || line}</td>
 <td>Name: ${vars.name}<br>Employee Code: ${vars.employeeCode}<br>${eSign(ctx)}</td></tr></table>`;
   return `<div class="nda">${out}</div>`;
 }

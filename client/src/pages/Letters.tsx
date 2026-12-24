@@ -5,11 +5,12 @@ import { api, apiText } from "../lib/api";
 import { downloadLetter, openHtml } from "../lib/openHtml";
 import { Card, Chip, ErrorNote, Field, Page } from "../lib/ui";
 import { DataTable, type Col } from "../lib/DataTable";
-import { COMPANY_DEFAULTS, LETTER_DEFS, LETTER_STATUS_LABEL, letterDef, letterDownloadable, letterLabel, type CompanyProfile, type LetterDef } from "../../../shared/hr/letters";
+import { SignControls, SignStatus, SignatorySeats, SignatorySelect, mySignature, useSeats, waitsForSignature, type SignInfo } from "../lib/letterSign";
+import { COMPANY_DEFAULTS, LETTER_DEFS, digitallySignable, LETTER_STATUS_LABEL, letterDef, letterDownloadable, letterLabel, type CompanyProfile, type LetterDef, type SignatoryRole } from "../../../shared/hr/letters";
 import { TEMPLATE_PRESETS } from "../../../shared/hr/presets";
 
 type Me = { roles: string[] };
-type Letter = { id: string; type: string; refNo: string; status: string; createdAt: string; issuedAt: string | null; approvedAt: string | null; reviewNote: string | null; submittedBy: string | null; createdBy: string | null; recipient: string; recipientCode: string | null; recipientKind: string; candidateId: string | null };
+type Letter = SignInfo & { id: string; type: string; refNo: string; status: string; createdAt: string; issuedAt: string | null; approvedAt: string | null; reviewNote: string | null; submittedBy: string | null; createdBy: string | null; recipient: string; recipientCode: string | null; recipientKind: string; candidateId: string | null };
 type Person = { id: string; label: string; kind: "employee" | "candidate" };
 const tone = (s: string) => (s === "issued" || s === "accepted" ? "ok" : s === "approved" ? "info" : s === "pending_approval" ? "warn" : s === "void" ? "bad" : "mute") as "ok" | "info" | "warn" | "bad" | "mute";
 const day = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "-");
@@ -26,11 +27,12 @@ function Actions({ l, ceo, hr, onDone }: { l: Letter; ceo: boolean; hr: boolean;
   return <div className="row-gap" onClick={(e) => e.stopPropagation()}>
     <button className="btn" onClick={() => openHtml(`/letters/${l.id}/html`).catch(setErr)}>Open</button>
     {letterDownloadable(l.status, true) && <button className="btn" title="Opens the print dialog: choose Save as PDF" onClick={() => { setErr(null); downloadLetter(l.id).catch(setErr); }}>Download PDF</button>}
+    <SignControls l={l} canChoose={hr} onDone={onDone} />
     {hr && <>
     {l.status === "draft" && !ceo && <button className="btn p" disabled={act.isPending} onClick={() => go("submit")}>Send to CEO</button>}
     {ceo && (l.status === "draft" || l.status === "pending_approval") && <button className="btn p" disabled={act.isPending} onClick={() => go("approve")}>Approve</button>}
     {ceo && l.status === "pending_approval" && <button className="btn" disabled={act.isPending} onClick={() => { const note = window.prompt("What should change?"); if (note) go("reject", { note }); }}>Send back</button>}
-    {l.status === "approved" && <button className="btn p" disabled={act.isPending} onClick={() => go("issue")}>Issue</button>}
+    {l.status === "approved" && !waitsForSignature(l) && <button className="btn p" disabled={act.isPending} onClick={() => go("issue")}>Issue</button>}
     {l.status === "issued" && l.candidateId && (l.type === "offer_short" || l.type === "offer_full") && <>
       <button className="btn p" disabled={email.isPending} onClick={() => { if (window.confirm(`Email the offer acceptance link to ${l.recipient}?`)) { setErr(null); setMailed(null); email.mutate(); } }}>Email to candidate</button>
       <Link className="btn" href="/hiring">Share link in Hiring</Link></>}
@@ -42,24 +44,26 @@ function Actions({ l, ceo, hr, onDone }: { l: Letter; ceo: boolean; hr: boolean;
   </div>;
 }
 
-function AllLetters({ ceo, hr = true, onlyPending = false }: { ceo: boolean; hr?: boolean; onlyPending?: boolean }) {
+function AllLetters({ ceo, hr = true, onlyPending = false, toSign = false }: { ceo: boolean; hr?: boolean; onlyPending?: boolean; toSign?: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["letters-all"], queryFn: () => api<Letter[]>("/letters") });
+  const seats = useSeats();
   // Finance admin reads and downloads letters only, so drafts and letters still with the CEO are left out for them.
-  const rows = (q.data ?? []).filter((l) => (hr || letterDownloadable(l.status, true)) && (!onlyPending || l.status === "pending_approval"));
+  const rows = (q.data ?? []).filter((l) => (hr || letterDownloadable(l.status, true)) && (!onlyPending || l.status === "pending_approval") && (!toSign || mySignature(l, seats.data)));
   const cols: Col<Letter>[] = [
     { key: "ref", label: "Reference", value: (l) => l.refNo },
     { key: "type", label: "Letter", value: (l) => letterLabel(l.type), filter: true },
     { key: "to", label: "To", value: (l) => l.recipient, render: (l) => <>{l.recipient}<div className="k">{l.recipientKind === "candidate" ? "Candidate" : l.recipientCode}</div></> },
     { key: "group", label: "Kind", value: (l) => letterDef(l.type)?.group ?? "Other", filter: true },
-    { key: "status", label: "Status", value: (l) => LETTER_STATUS_LABEL[l.status] ?? l.status, filter: true, render: (l) => <><Chip tone={tone(l.status)}>{LETTER_STATUS_LABEL[l.status] ?? l.status}</Chip>{l.reviewNote && l.status === "draft" && <div className="k">CEO note: {l.reviewNote}</div>}</> },
+    { key: "status", label: "Status", value: (l) => LETTER_STATUS_LABEL[l.status] ?? l.status, filter: true, render: (l) => <><Chip tone={tone(l.status)}>{LETTER_STATUS_LABEL[l.status] ?? l.status}</Chip>{l.reviewNote && l.status === "draft" && <div className="k">CEO note: {l.reviewNote}</div>}<SignStatus l={l} /></> },
     { key: "created", label: "Created", value: (l) => l.createdAt, render: (l) => day(l.createdAt) },
     { key: "issued", label: "Issued", value: (l) => l.issuedAt, render: (l) => day(l.issuedAt) },
     { key: "act", label: "", value: () => null, render: (l) => <Actions l={l} ceo={ceo} hr={hr} onDone={() => qc.invalidateQueries({ queryKey: ["letters-all"] })} /> },
   ];
   return <Card><ErrorNote error={q.error} />
     {onlyPending && <p className="k">Every letter is approved by the CEO before it can be issued. Open a letter to read it in full, then approve it or send it back with a note.</p>}
-    <DataTable rows={rows} cols={cols} rowKey={(l) => l.id} file={onlyPending ? "letters-for-approval" : "letters"} initialSort={{ key: "created", dir: -1 }} empty={onlyPending ? "Nothing is waiting for approval." : "No letters yet. Write one from the next tab."} />
+    {toSign && <p className="k">These letters are approved and waiting for your digital signature. Open a letter to read it, then sign it. HR can issue it once you have signed.</p>}
+    <DataTable rows={rows} cols={cols} rowKey={(l) => l.id} file={toSign ? "letters-to-sign" : onlyPending ? "letters-for-approval" : "letters"} initialSort={{ key: "created", dir: -1 }} empty={toSign ? "Nothing is waiting for your signature." : onlyPending ? "Nothing is waiting for approval." : "No letters yet. Write one from the next tab."} />
   </Card>;
 }
 
@@ -95,6 +99,7 @@ function Write({ onSaved }: { onSaved: () => void }) {
   const [who, setWho] = useState<Person | null>(null);
   const [name, setName] = useState("");
   const [p, setP] = useState<Record<string, unknown>>({});
+  const [signer, setSigner] = useState<SignatoryRole | null>(null);
   const [html, setHtml] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const choices = (people.data ?? []).filter((x) => !def || def.audience === "both" || def.audience === x.kind);
@@ -109,12 +114,12 @@ function Write({ onSaved }: { onSaved: () => void }) {
     setP(next);
   })().catch(setErr); }, [who?.id, type]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (!type) return; const t = setTimeout(() => { apiText("/letters/preview", { type, name, payload: p }).then(setHtml).catch(setErr); }, 350); return () => clearTimeout(t); }, [type, name, p]);
+  useEffect(() => { if (!type) return; const t = setTimeout(() => { apiText("/letters/preview", { type, name, payload: p, signatoryRole: signer }).then(setHtml).catch(setErr); }, 350); return () => clearTimeout(t); }, [type, name, p, signer]);
 
   const save = useMutation({ mutationFn: async (submit: boolean) => {
-    const row = await api<{ id: string }>("/letters", { body: { type, payload: p, ...(who!.kind === "employee" ? { employeeId: who!.id } : { candidateId: who!.id }) } });
+    const row = await api<{ id: string }>("/letters", { body: { type, payload: p, signatoryRole: digitallySignable(type!) ? signer : null, ...(who!.kind === "employee" ? { employeeId: who!.id } : { candidateId: who!.id }) } });
     if (submit) await api(`/letters/${row.id}/submit`, { method: "POST", body: {} });
-  }, onSuccess: () => { setType(null); setWho(null); setP({}); onSaved(); } });
+  }, onSuccess: () => { setType(null); setWho(null); setP({}); setSigner(null); onSaved(); } });
 
   if (!def) {
     const groups = [...new Set(LETTER_DEFS.map((d) => d.group))];
@@ -123,12 +128,13 @@ function Write({ onSaved }: { onSaved: () => void }) {
       {g === "Exit" && <p className="k">The full and final statement is created from a settlement in Resignation and PIPs.</p>}</Card>)}</>;
   }
   return <div style={{ display: "grid", gridTemplateColumns: "minmax(320px,420px) 1fr", gap: 16, alignItems: "start" }}>
-    <Card><div className="row-gap" style={{ justifyContent: "space-between" }}><h2 style={{ margin: 0 }}>{def.label}</h2><button className="btn" onClick={() => { setType(null); setWho(null); setP({}); }}>Change</button></div>
+    <Card><div className="row-gap" style={{ justifyContent: "space-between" }}><h2 style={{ margin: 0 }}>{def.label}</h2><button className="btn" onClick={() => { setType(null); setWho(null); setP({}); setSigner(null); }}>Change</button></div>
       <Field label={def.audience === "candidate" ? "Candidate" : def.audience === "employee" ? "Employee" : "Person"}>
         <select value={who ? `${who.kind}:${who.id}` : ""} onChange={(e) => setWho(choices.find((x) => `${x.kind}:${x.id}` === e.target.value) ?? null)}>
           <option value="">Choose</option>{choices.map((x) => <option key={x.kind + x.id} value={`${x.kind}:${x.id}`}>{x.label}</option>)}</select></Field>
       {def.audience === "candidate" && <p className="k">Add the candidate in <Link href="/hiring">Hiring</Link> first if they are not listed.</p>}
       {def.fields.map((f) => <Field key={f.key} label={f.label}><FieldInput f={f} v={p[f.key]} set={(x) => setP({ ...p, [f.key]: x })} />{f.hint && <span className="k">{f.hint}</span>}</Field>)}
+      {digitallySignable(def.type) && <Field label="Digital signature"><SignatorySelect value={signer} onChange={setSigner} /><span className="k">Prints a green tick with the signer's name, login, date and time, and hash</span></Field>}
       <p className="k">Anything left blank shows as a highlighted placeholder. Every letter goes to the CEO for approval before it can be issued.</p>
       <ErrorNote error={save.error ?? err} />
       <div className="row-gap"><button className="btn p" disabled={!who || save.isPending} onClick={() => save.mutate(true)}>Save and send to CEO</button><button className="btn" disabled={!who || save.isPending} onClick={() => save.mutate(false)}>Save as draft</button></div>
@@ -147,7 +153,7 @@ export function Company({ ceo }: { ceo: boolean }) {
   useEffect(() => { if (q.data) setF(q.data); }, [q.data]);
   const save = useMutation({ mutationFn: () => api("/letters/company", { method: "PUT", body: f }), onSuccess: () => qc.invalidateQueries({ queryKey: ["letters-company"] }) });
   if (!f) return <Card><p>Loading…</p></Card>;
-  return <Card><h2>Printed on every letter</h2><p className="k">{ceo ? "Changes apply to letters opened from now on, including issued ones." : "Only the CEO can change these."}</p>
+  return <Card><h2>Printed on every letter</h2><p className="k">{ceo ? "Changes apply to letters opened from now on, including issued ones. Digitally signed letters keep the details they were signed with." : "Only the CEO can change these."}</p>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: "0 16px" }}>{PROFILE_FIELDS.map(([k, l]) => <Field key={k} label={l}><input disabled={!ceo} value={f[k] ?? ""} placeholder={COMPANY_DEFAULTS[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>)}</div>
     <ErrorNote error={save.error} />{ceo && <p><button className="btn p" disabled={save.isPending} onClick={() => save.mutate()}>{save.isSuccess ? "Saved" : "Save"}</button></p>}</Card>;
 }
@@ -160,14 +166,19 @@ export default function Letters() {
   const qc = useQueryClient();
   const all = useQuery({ queryKey: ["letters-all"], queryFn: () => api<Letter[]>("/letters") });
   const pending = useMemo(() => (all.data ?? []).filter((l) => l.status === "pending_approval").length, [all.data]);
+  const seats = useSeats();
+  const toSign = (all.data ?? []).filter((l) => mySignature(l, seats.data)).length;
+  const signs = !!seats.data?.some((s) => s.mine);
+  const signTab: [string, string][] = signs ? [["sign", `To sign${toSign ? ` (${toSign})` : ""}`]] : [];
   const [tab, setTab] = useState<string>("all");
-  const tabs: [string, string][] = hr ? [["all", "All letters"], ["write", "Write a letter"], ["approve", `CEO approval${pending ? ` (${pending})` : ""}`], ["company", "Company details"]] : [["all", "All letters"]];
+  const tabs: [string, string][] = hr ? [["all", "All letters"], ["write", "Write a letter"], ["approve", `CEO approval${pending ? ` (${pending})` : ""}`], ...signTab, ["company", "Company details"]] : [["all", "All letters"], ...signTab];
   if (!me.data) return <Page title="Letters"><Card><p>Loading…</p></Card></Page>;
   return <Page title="Letters">
     <div className="tabs" role="tablist">{tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
     {tab === "all" && <AllLetters ceo={ceo} hr={hr} />}
     {tab === "write" && <Write onSaved={() => { qc.invalidateQueries({ queryKey: ["letters-all"] }); setTab("all"); }} />}
     {tab === "approve" && <AllLetters ceo={ceo} onlyPending />}
-    {tab === "company" && <Company ceo={ceo} />}
+    {tab === "sign" && <AllLetters ceo={ceo} hr={hr} toSign />}
+    {tab === "company" && <><SignatorySeats ceo={ceo} /><Company ceo={ceo} /></>}
   </Page>;
 }
