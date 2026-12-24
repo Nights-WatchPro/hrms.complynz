@@ -1,0 +1,30 @@
+/* Claims queue: one panel per employee, one card per claim. Admin tone: 8px radius, 1px borders, no shadows. */
+.cq{--cq-surface:#fff;--cq-soft:#f8fafd}
+[data-theme=dark] .cq{--cq-surface:#121a2e;--cq-soft:#0f172a}
+.cq .pagehead .fld{margin:0}.cq .pagehead .fld>span{color:#dbeafe}
+[data-theme=dark] .cq .pagehead select{background-color:#0f172a;border-color:#334155}
+.cq-emp{border:1px solid var(--line);border-radius:8px;background:var(--cq-surface);margin-top:12px;overflow:hidden}
+.cq-head{all:unset;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:100%;padding:12px 16px;cursor:pointer;color:var(--ink)}
+.cq-head:hover{background:var(--cq-soft)}
+.cq-head:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+.cq-who{flex:1 1 180px;min-width:0}.cq-who b{display:block;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.cq-sum{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
+.cq-num b{display:block;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.cq-caret{font-style:normal;color:var(--mute);font-size:12px;transition:transform .15s}
+.cq-head[aria-expanded=true] .cq-caret{transform:rotate(180deg)}
+.cq-body{border-top:1px solid var(--line);background:var(--cq-soft);padding:16px}
+.cq-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.cq-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--cq-surface)}
+.cq-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.cq-amt{font-size:20px;font-weight:650;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.cq-desc{font-size:14px;overflow-wrap:anywhere}
+.cq-steps{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;margin:0;padding:0;font-size:12px;color:var(--mute)}
+.cq-steps li{display:flex;align-items:center;gap:6px}
+.cq-steps li::before{content:"";width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor;box-sizing:border-box}
+.cq-steps li.done::before{background:currentColor}
+.cq-steps li.now{color:var(--brand);font-weight:600}
+.cq-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line)}
+.cq-foot .fld{margin:0}
+.cq-more{margin-top:12px}
+@media(max-width:700px){.cq-body{padding:12px}.cq-head{position:relative;padding-right:40px}.cq-sum{flex-basis:100%}.cq-caret{position:absolute;right:16px;top:24px}}
+@media (prefers-reduced-motion:reduce){.cq-caret{transition:none}}

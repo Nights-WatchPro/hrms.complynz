@@ -4,30 +4,30 @@ import { api, fileToBase64, getAuthToken } from "../lib/api";
 import { ConfigHint } from "../lib/ConfigHint";
 import { Card, Chip, ErrorNote, Field, Page, inr } from "../lib/ui";
 import { celebrate } from "../lib/gz";
+import ClaimsQueue from "./ClaimsQueue";
 
 type Me = { email: string; employeeId: string | null; roles: string[] };
-type Flag = { code: string; message: string; blocking: boolean };
-type Claim = {
+export type Flag = { code: string; message: string; blocking: boolean };
+export type Claim = {
   id: string; month: string; category: string; mode: string | null; description: string; distanceKm: number | null; amountPaise: number; expenseDate: string;
   status: string; policyFlags: Flag[] | null; decisionNote: string | null; billFileId?: string | null;
 };
 type MyMonth = { month: string; totalPaise: number; approvedPaise: number; paidPaise: number; netSalaryPaise: number | null; claims: Claim[] };
-type QueueClaim = Claim & { hasBill: boolean; employee: { code: string; name: string; department: string | null }; approverTier: string | null };
 type Policy = { ratePerKmPaise: Record<string, number>; billRequiredAbovePaise: number; managerApprovalAbovePaise: number; ceoApprovalAbovePaise: number; submitWithinDays: number; cityCaps?: Record<string, number>; foodPerDayPaise?: number; hotelBreakfastIncluded?: boolean };
 type Bucket = { key: string; totalPaise: number; count: number };
 type Analytics = { months: string[]; trend: { month: string; totalPaise: number; count: number }[]; byCategory: Bucket[]; byDepartment: Bucket[]; byMode: Bucket[]; totalPaise: number; count: number };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const monthLabel = (m: string) => `${FULL[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+export const monthLabel = (m: string) => `${FULL[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const today = () => new Date().toISOString().slice(0, 10);
-const titleCase = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
-const tone = (s: string) => (s === "approved" || s === "paid" ? "ok" : s === "rejected" ? "bad" : s === "submitted" ? "warn" : "info") as "ok" | "bad" | "warn" | "info";
+export const titleCase = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+export const tone = (s: string) => (s === "approved" || s === "paid" ? "ok" : s === "rejected" ? "bad" : s === "submitted" ? "warn" : "info") as "ok" | "bad" | "warn" | "info";
 const tableWrap = { overflowX: "auto" as const };
 const PALETTE = ["#0048e4", "#1f9d6b", "#93c5fd", "#1d4ed8", "#64748b", "#2a8fa8"];
 
-async function openBill(claimId: string) {
+export async function openBill(claimId: string) {
   const w = window.open("", "_blank");
   try {
     const token = await getAuthToken();
@@ -50,14 +50,14 @@ export default function Reimbursements() {
     <Page title="Reimbursements">
       {tabs.length > 1 && <div className="tabs" role="tablist">{tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>}
       {tab === "mine" && <Mine />}
-      {tab === "queue" && reviewer && <Queue />}
+      {tab === "queue" && reviewer && <ClaimsQueue />}
       {tab === "analytics" && admin && <AnalyticsTab />}
       {tab === "policy" && admin && <><ConfigHint tab="pay" label="Pay and money" /><PolicyTab canEdit={isHr || isFin} /></>}
     </Page>
   );
 }
 
-function FlagList({ flags }: { flags: Flag[] | null | undefined }) {
+export function FlagList({ flags }: { flags: Flag[] | null | undefined }) {
   if (!flags?.length) return null;
   return <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>{flags.map((f) => <Chip key={f.code} tone={f.blocking ? "bad" : "warn"}>{f.message}</Chip>)}</div>;
 }
@@ -149,49 +149,6 @@ function Mine() {
         {submit.isSuccess && <div className="note ok" style={{ marginTop: 12 }} role="status">Claim submitted.</div>}
       </Card>
     </>
-  );
-}
-
-// ------------------------------------------------------------------ Queue
-function Queue() {
-  const qc = useQueryClient();
-  const [status, setStatus] = useState("");
-  const list = useQuery({ queryKey: ["reimb-queue", status], queryFn: () => api<QueueClaim[]>(`/reimbursement/claims${status ? `?status=${status}` : ""}`) });
-  const [notes, setNotes] = useState<Record<string, string>>({});
-  const act = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: "verify" | "approve" | "reject" }) => api(`/reimbursement/claims/${id}/${action}`, { body: notes[id]?.trim() ? { note: notes[id].trim() } : {} }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["reimb-queue"] }),
-  });
-  return (
-    <Card>
-      <div className="pagehead"><h2 style={{ margin: 0 }}>Claims queue</h2>
-        <div style={{ minWidth: 200 }}><Field label="Status"><select value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">All</option>{["submitted", "verified", "manager_approved", "approved", "rejected", "paid"].map((x) => <option key={x} value={x}>{titleCase(x)}</option>)}</select></Field></div></div>
-      <p className="k">Finance verifies first. Then the approver for the amount tier approves: finance, the claimant's manager, or (for the highest tier) the manager and then HR recording the CEO sign-off with a note. A rejection needs a note. You cannot act on your own claim.</p>
-      <ErrorNote error={list.error} /><ErrorNote error={act.error} />
-      {list.isLoading ? <p>Loading…</p> : !list.data?.length ? <p className="k">Nothing here.</p> : (
-        <div style={tableWrap}><table className="t"><thead><tr><th>Employee</th><th>Claim</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>
-          {list.data.map((c) => {
-            const open = ["submitted", "verified", "manager_approved"].includes(c.status);
-            return (
-              <tr key={c.id}><td>{c.employee.name}<div className="k">{c.employee.code}{c.employee.department ? ` · ${c.employee.department}` : ""}</div></td>
-                <td>{titleCase(c.category)}{c.mode ? ` · ${titleCase(c.mode)}` : ""}{c.distanceKm ? ` · ${c.distanceKm} km` : ""}<div>{c.description}</div><div className="k">{c.expenseDate} · {monthLabel(c.month)}</div><FlagList flags={c.policyFlags} />
-                  {c.hasBill && <button className="btn" style={{ marginTop: 6 }} onClick={() => openBill(c.id)}>View bill</button>}</td>
-                <td>{inr(c.amountPaise)}{c.approverTier && <div className="k">{c.approverTier} tier</div>}</td>
-                <td><Chip tone={tone(c.status)}>{titleCase(c.status)}</Chip>{c.decisionNote && <div className="k">{c.decisionNote}</div>}</td>
-                <td style={{ minWidth: 200 }}>{open && <>
-                  <label className="k" htmlFor={`n-${c.id}`}>Note</label>
-                  <input id={`n-${c.id}`} value={notes[c.id] ?? ""} onChange={(e) => setNotes({ ...notes, [c.id]: e.target.value })} />
-                  <div className="row-gap" style={{ marginTop: 6 }}>
-                    {c.status === "submitted" && <button className="btn p" disabled={act.isPending} onClick={() => act.mutate({ id: c.id, action: "verify" })}>Verify</button>}
-                    {c.status !== "submitted" && <button className="btn p" disabled={act.isPending} onClick={() => act.mutate({ id: c.id, action: "approve" })}>Approve</button>}
-                    <button className="btn" disabled={act.isPending || (notes[c.id]?.trim().length ?? 0) < 3} title="Enter a note of at least 3 characters to reject" onClick={() => act.mutate({ id: c.id, action: "reject" })}>Reject</button>
-                  </div></>}</td></tr>
-            );
-          })}
-        </tbody></table></div>
-      )}
-    </Card>
   );
 }
 
