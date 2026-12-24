@@ -5,6 +5,7 @@ import { db, schema } from "../db";
 import { scopeFor, canAccess } from "../../shared/hr/access";
 import { checkClaim, isFoodClaim, type ReimbPolicy } from "../../shared/hr/reimbursement";
 import { logAudit } from "../lib/audit";
+import { emailClaimDecision } from "../lib/claimEmails";
 import { saveFile, readFileBytes } from "../lib/files";
 import { HttpError, parse, wrap } from "./util";
 import { aggregateClaims, approvalStep, approverTier, canReject, claimActions, isOpenClaim, lastMonths, policySchema, type ClaimStatus, type ClaimViewer } from "./reimbursementHelpers";
@@ -213,6 +214,7 @@ r.post("/reimbursement/claims/:id/approve", wrap(async (req, res) => {
     .where(and(eq(schema.reimbClaims.id, c.id), eq(schema.reimbClaims.status, c.status))).returning();
   if (!row) throw new HttpError(409, "Claim changed; reload");
   await logAudit(a.email, "reimbursement.claim.approve", "reimb_claim", c.id, { as: role, from: c.status, to: next, tier, note });
+  if (next === "approved") void emailClaimDecision(row, "approved", note);
   res.json({ ...row, approverTier: tier });
 }));
 
@@ -226,6 +228,7 @@ r.post("/reimbursement/claims/:id/reject", wrap(async (req, res) => {
   const [row] = await db.update(schema.reimbClaims).set({ status: "rejected", decisionNote: note, approvedBy: a.email }).where(and(eq(schema.reimbClaims.id, c.id), eq(schema.reimbClaims.status, c.status))).returning();
   if (!row) throw new HttpError(409, "Claim changed; reload");
   await logAudit(a.email, "reimbursement.claim.reject", "reimb_claim", c.id, { from: c.status, note });
+  void emailClaimDecision(row, "rejected", note);
   res.json(row);
 }));
 

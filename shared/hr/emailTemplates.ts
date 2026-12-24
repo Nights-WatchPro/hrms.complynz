@@ -13,6 +13,16 @@ const COMMON: EmailVar[] = [
   { key: "link", label: "Secure link", example: "https://hrms.example.com/…" },
   { key: "expiry", label: "Link expiry date", example: "2026-12-06" },
 ];
+const CLAIM: EmailVar[] = [
+  { key: "name", label: "Employee's name", example: "Asha" },
+  { key: "amount", label: "Claim amount", example: "₹1,250.00" },
+  { key: "claim", label: "Claim category and mode", example: "Travel, cab" },
+  { key: "description", label: "Claim description", example: "Client visit, return trip" },
+  { key: "expense_date", label: "Expense date", example: "10 Dec 2026" },
+  { key: "note", label: "Note from the approver", example: "Please attach the bill" },
+  { key: "link", label: "Link to Reimbursements", example: "https://hrms.example.com/reimbursements" },
+];
+const CLAIM_DETAILS = "Claim: {{claim}}\nDescription: {{description}}\nExpense date: {{expense_date}}\nAmount: {{amount}}";
 export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
   { key: "offer_link", label: "Offer letter link", when: "Sent when HR shares an issued offer letter for acceptance", vars: COMMON,
     subject: "Your offer from Complynz",
@@ -24,6 +34,12 @@ export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
     { key: "name", label: "Recipient's name", example: "Asha" }, { key: "policy", label: "Policy title", example: "Leave Policy" }, { key: "link", label: "Link to the policy", example: "https://hrms.example.com/policies/leave" }],
     subject: "Please acknowledge: {{policy}}",
     body: "Hello {{name}},\n\nPlease read and acknowledge the {{policy}} in the HRMS:\n\n{{link}}\n\nThank you,\n{{company.brand_name}} HR" },
+  { key: "claim_approved", label: "Reimbursement approved", when: "Sent to the employee when their claim gets its final approval", vars: CLAIM,
+    subject: "Your {{amount}} claim is approved",
+    body: `Hello {{name}},\n\nYour reimbursement claim has been approved.\n\n${CLAIM_DETAILS}\nNote: {{note}}\n\nSee your claims: {{link}}\n\n{{company.brand_name}} HR` },
+  { key: "claim_rejected", label: "Reimbursement rejected", when: "Sent to the employee when their claim is rejected", vars: CLAIM,
+    subject: "Your {{amount}} claim was not approved",
+    body: `Hello {{name}},\n\nYour reimbursement claim was not approved.\n\n${CLAIM_DETAILS}\nReason: {{note}}\n\nSee your claims: {{link}}\n\n{{company.brand_name}} HR` },
 ];
 export const emailTemplateDef = (key: string) => EMAIL_TEMPLATES.find((t) => t.key === key);
 
