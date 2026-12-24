@@ -85,3 +85,10 @@ export function letterFileName(label: string, name: string, refNo: string): stri
   const clean = (x: string) => x.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
   return [label, name, refNo].map(clean).filter(Boolean).join(" - ").slice(0, 150) || "letter";
 }
+
+/** Letters that make an offer to a candidate. Cancelling an offer withdraws all of them. */
+export const OFFER_LETTER_TYPES = ["offer_short", "offer_full", "internship_offer"];
+/** Offer letters that still stand, in any stage from draft to accepted. */
+export const liveOffers = <T extends { type: string; status: string }>(letters: T[]): T[] => letters.filter((l) => OFFER_LETTER_TYPES.includes(l.type) && l.status !== "void");
+/** An offer can be cancelled up to the day the candidate joins, including after they accept it. */
+export const canCancelOffer = (candidateStatus: string, letters: { type: string; status: string }[]) => candidateStatus !== "joined" && liveOffers(letters).length > 0;

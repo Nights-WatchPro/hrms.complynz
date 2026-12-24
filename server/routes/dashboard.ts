@@ -87,7 +87,7 @@ r.get("/dashboard/people", wrap(async (req, res) => {
   });
 
   // Hiring.
-  const pipeline = ["new", "offered", "accepted", "joined", "declined"].map((s) => ({ status: s, count: cands.filter((c) => c.status === s).length }));
+  const pipeline = ["new", "offered", "accepted", "joined", "declined", "cancelled"].map((s) => ({ status: s, count: cands.filter((c) => c.status === s).length }));
   const hiring = buckets.map(({ key }) => ({ key, candidates: cands.filter((c) => bucketOf(buckets, dayOf(c.createdAt)) === key).length, offers: offers.filter((o) => bucketOf(buckets, dayOf(o.createdAt)) === key).length }));
 
   const avgHc = trend.length ? trend.reduce((a, t) => a + t.headcount, 0) / trend.length : 0;
