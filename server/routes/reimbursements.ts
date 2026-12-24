@@ -7,7 +7,7 @@ import { checkClaim, isFoodClaim, type ReimbPolicy } from "../../shared/hr/reimb
 import { logAudit } from "../lib/audit";
 import { saveFile, readFileBytes } from "../lib/files";
 import { HttpError, parse, wrap } from "./util";
-import { aggregateClaims, approverTier, lastMonths, nextApprovalStatus, policySchema, type ClaimStatus } from "./reimbursementHelpers";
+import { aggregateClaims, approvalStep, approverTier, canReject, claimActions, isOpenClaim, lastMonths, policySchema, type ClaimStatus, type ClaimViewer } from "./reimbursementHelpers";
 
 /**
  * Approval flow (documented choice, no extra role needed):
@@ -128,16 +128,36 @@ function visibility(req: Request) {
   return { all: false as const, ids };
 }
 
+/** Who the actor is relative to a claim: the claimant, their manager, finance or HR. */
+function viewerOf(req: Request, employeeId: string, managerId: string | null | undefined): ClaimViewer {
+  const a = actorOf(req);
+  return {
+    isSelf: a.employeeId === employeeId,
+    isManagerOf: scopeFor(a.roles, "claims.approve") === "reports" && a.directReportIds.includes(employeeId),
+    isFinance: scopeFor(a.roles, "claims.verify") === "all",
+    isHr: scopeFor(a.roles, "policy.reimb.edit") === "all" && a.roles.has("hr_admin"),
+    claimantHasManager: !!managerId,
+  };
+}
+
 r.get("/reimbursement/claims", wrap(async (req, res) => {
   const q = parse(z.object({ status: z.enum(STATUSES).optional(), month: z.string().regex(monthRe).optional() }), req.query);
   const v = visibility(req);
   if (!v.all && !v.ids.length) return res.json([]);
   const conds = [q.status ? eq(schema.reimbClaims.status, q.status) : undefined, q.month ? eq(schema.reimbClaims.month, q.month) : undefined, v.all ? undefined : inArray(schema.reimbClaims.employeeId, v.ids)].filter(Boolean) as ReturnType<typeof eq>[];
-  const rows = await db.select({ c: schema.reimbClaims, code: schema.employees.code, name: schema.employees.fullName, dept: schema.departments.name }).from(schema.reimbClaims)
+  const rows = await db.select({ c: schema.reimbClaims, code: schema.employees.code, name: schema.employees.fullName, managerId: schema.employees.managerId, photoFileId: schema.employees.photoFileId, dept: schema.departments.name }).from(schema.reimbClaims)
     .innerJoin(schema.employees, eq(schema.reimbClaims.employeeId, schema.employees.id)).leftJoin(schema.departments, eq(schema.employees.departmentId, schema.departments.id))
     .where(conds.length ? and(...conds) : undefined).orderBy(desc(schema.reimbClaims.createdAt)).limit(500);
   const policy = await getPolicy();
-  res.json(rows.map((x) => ({ ...x.c, hasBill: !!x.c.billFileId, billFileId: undefined, employee: { code: x.code, name: x.name, department: x.dept }, approverTier: policy ? approverTier(x.c.amountPaise, policy) : null })));
+  res.json(rows.map((x) => {
+    const tier = policy ? approverTier(x.c.amountPaise, policy) : null;
+    return {
+      ...x.c, hasBill: !!x.c.billFileId, billFileId: undefined, approverTier: tier,
+      employee: { code: x.code, name: x.name, department: x.dept, photoFileId: x.photoFileId, hasManager: !!x.managerId },
+      isOwn: actorOf(req).employeeId === x.c.employeeId,
+      actions: claimActions(x.c.status as ClaimStatus, tier, viewerOf(req, x.c.employeeId, x.managerId)),
+    };
+  }));
 }));
 
 async function loadClaim(req: Request) {
@@ -182,27 +202,13 @@ r.post("/reimbursement/claims/:id/approve", wrap(async (req, res) => {
   const tier = approverTier(c.amountPaise, policy);
   const [emp] = await db.select({ managerId: schema.employees.managerId }).from(schema.employees).where(eq(schema.employees.id, c.employeeId)).limit(1);
 
-  // Pick the role the actor is acting in for this step.
-  const isManagerOf = scopeFor(a.roles, "claims.approve") === "reports" && a.directReportIds.includes(c.employeeId);
-  const isFinance = scopeFor(a.roles, "claims.verify") === "all";
-  const isHr = scopeFor(a.roles, "policy.reimb.edit") === "all" && a.roles.has("hr_admin");
-  let next: ClaimStatus | null = null;
-  let role: "manager" | "finance" | "hr_admin" | null = null;
-  for (const cand of [isManagerOf && "manager", isFinance && "finance", isHr && "hr_admin"] as const) {
-    if (!cand) continue;
-    const n = nextApprovalStatus(c.status as ClaimStatus, tier, cand);
-    if (n) { next = n; role = cand; break; }
-  }
-  // An employee without a manager on record: hr_admin may stand in for the manager, with a note.
-  if (!next && !emp?.managerId && isHr && c.status === "verified" && tier !== "finance") {
-    next = tier === "ceo" ? "manager_approved" : "approved"; role = "hr_admin";
-    if (!note) throw new HttpError(400, "A note is required: this employee has no manager on record");
-  }
-  if (!next || !role) {
+  const step = approvalStep(c.status as ClaimStatus, tier, viewerOf(req, c.employeeId, emp?.managerId));
+  if (!step) {
     if (c.status === "submitted") throw new HttpError(409, "Finance must verify this claim first");
     throw new HttpError(403, `You cannot approve this claim at its current step (${c.status}, ${tier} approval tier)`);
   }
-  if (role === "hr_admin" && next === "approved" && !note) throw new HttpError(400, "A note recording the CEO approval is required");
+  const { next, role } = step;
+  if (step.noteRequired && !note) throw new HttpError(400, step.noteRequired);
   const [row] = await db.update(schema.reimbClaims).set({ status: next, approvedBy: a.email, decisionNote: note ?? c.decisionNote })
     .where(and(eq(schema.reimbClaims.id, c.id), eq(schema.reimbClaims.status, c.status))).returning();
   if (!row) throw new HttpError(409, "Claim changed; reload");
@@ -215,9 +221,8 @@ r.post("/reimbursement/claims/:id/reject", wrap(async (req, res) => {
   const c = await loadClaim(req);
   noSelf(req, c.employeeId);
   const { note } = parse(z.object({ note: z.string().trim().min(3).max(500) }), req.body);
-  if (!["submitted", "verified", "manager_approved"].includes(c.status)) throw new HttpError(409, `Claim is ${c.status} and can no longer be rejected`);
-  const allowed = scopeFor(a.roles, "claims.verify") === "all" || (scopeFor(a.roles, "claims.approve") === "reports" && a.directReportIds.includes(c.employeeId)) || (c.status === "manager_approved" && a.roles.has("hr_admin"));
-  if (!allowed) deny();
+  if (!isOpenClaim(c.status)) throw new HttpError(409, `Claim is ${c.status} and can no longer be rejected`);
+  if (!canReject(c.status as ClaimStatus, viewerOf(req, c.employeeId, null))) deny();
   const [row] = await db.update(schema.reimbClaims).set({ status: "rejected", decisionNote: note, approvedBy: a.email }).where(and(eq(schema.reimbClaims.id, c.id), eq(schema.reimbClaims.status, c.status))).returning();
   if (!row) throw new HttpError(409, "Claim changed; reload");
   await logAudit(a.email, "reimbursement.claim.reject", "reimb_claim", c.id, { from: c.status, note });
