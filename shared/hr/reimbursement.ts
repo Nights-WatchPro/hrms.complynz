@@ -22,6 +22,7 @@ export interface PolicyFlag { code: string; message: string; blocking: boolean }
 /** Food is its own category, or the "food" mode the published policy tells people to use. */
 export const isFoodClaim = (c: { category: string; mode?: string | null }) => c.category === "food" || c.mode?.trim().toLowerCase() === "food";
 const rupees = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const modeName = (mode: string) => mode.replace(/_/g, " ");
 function monthEnd(month: string): string { const [y, m] = month.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); }
 function addDays(d: string, n: number): string { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
 
@@ -29,10 +30,10 @@ export function checkClaim(c: ClaimInput, p: ReimbPolicy): { flags: PolicyFlag[]
   const flags: PolicyFlag[] = [];
   let expected: Paise | null = null;
   if (c.category === "travel" && c.mode && p.ratePerKmPaise[c.mode] !== undefined) {
-    if (!c.distanceKm || c.distanceKm <= 0) flags.push({ code: "distance_required", message: "Distance is required for this mode", blocking: true });
+    if (!c.distanceKm || c.distanceKm <= 0) flags.push({ code: "distance_required", message: `Enter the distance in km: ${modeName(c.mode)} travel is paid at ${rupees(p.ratePerKmPaise[c.mode])} per km`, blocking: true });
     else {
       expected = c.distanceKm * p.ratePerKmPaise[c.mode];
-      if (c.amountPaise !== expected) flags.push({ code: "rate_mismatch", message: "Amount differs from the per-km rate", blocking: true });
+      if (c.amountPaise !== expected) flags.push({ code: "rate_mismatch", message: `Amount must be ${rupees(expected)} (${c.distanceKm} km at ${rupees(p.ratePerKmPaise[c.mode])} per km for ${modeName(c.mode)}), but ${rupees(c.amountPaise)} was entered`, blocking: true });
     }
   }
   if (isFoodClaim(c) && p.foodPerDayPaise !== undefined) {
@@ -41,9 +42,15 @@ export function checkClaim(c: ClaimInput, p: ReimbPolicy): { flags: PolicyFlag[]
     if (c.amountPaise > left) flags.push({ code: "food_cap", message: `Food is capped at ${rupees(p.foodPerDayPaise)} a day; ${rupees(left)} is left for ${c.expenseDate}`, blocking: true });
   }
   if (c.category === "travel" && c.ownStay) flags.push({ code: "own_stay", message: "Own stay: local travel is reimbursed as from the company hotel", blocking: false });
-  if (c.amountPaise > p.billRequiredAbovePaise && !c.hasBill) flags.push({ code: "bill_required", message: "A bill is required above the policy limit", blocking: true });
+  if (c.amountPaise > p.billRequiredAbovePaise && !c.hasBill) flags.push({ code: "bill_required", message: `Attach a bill: it is required for claims above ${rupees(p.billRequiredAbovePaise)}`, blocking: true });
   if (c.submittedOn > addDays(monthEnd(c.month), p.submitWithinDays)) flags.push({ code: "late", message: "Submitted after the allowed window", blocking: false });
   if (c.expenseDate.slice(0, 7) !== c.month) flags.push({ code: "month_mismatch", message: "Expense date is outside the claim month", blocking: false });
   const approver = c.amountPaise > p.ceoApprovalAbovePaise ? "ceo" : c.amountPaise > p.managerApprovalAbovePaise ? "manager" : "finance";
   return { flags, expectedAmountPaise: expected, approver };
+}
+
+/** Error text for a refused claim, naming every rule that blocked it (warnings are left out). Null when nothing blocks. */
+export function policyError(flags: PolicyFlag[]): string | null {
+  const reasons = flags.filter((f) => f.blocking).map((f) => f.message);
+  return reasons.length ? `Claim does not meet policy. ${reasons.join(". ")}.` : null;
 }

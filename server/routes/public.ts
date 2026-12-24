@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { wrap, parse, HttpError } from "./util";
 import { logAudit } from "../lib/audit";
@@ -104,7 +104,8 @@ async function renderSet(link: { letterId: string; letterIds: string[] | null })
     set = await db.select().from(A.letters).where(and(inArray(A.letters.id, link.letterIds), inArray(A.letters.status, ["issued", "accepted"]))).orderBy(asc(A.letters.type));
   } else if (first.candidateId) {
     set = await db.select().from(A.letters).where(and(eq(A.letters.candidateId, first.candidateId), inArray(A.letters.type, ["offer_short", "offer_full"]), inArray(A.letters.status, ["issued", "accepted"]))).orderBy(asc(A.letters.type));
-    if (!set.length) set = [first];
+    // A single letter of another type (an internship offer). A withdrawn letter is never shown.
+    if (!set.length && first.status !== "void") set = [first];
   }
   let name = "";
   if (first.candidateId) { const [c] = await db.select({ n: A.candidates.fullName }).from(A.candidates).where(eq(A.candidates.id, first.candidateId)).limit(1); name = c?.n ?? ""; }
@@ -145,7 +146,8 @@ r.post("/accept/:token/verify", wrap(async (req, res) => {
   const now = new Date();
   const ok = await db.transaction(async (tx) => {
     const done = await tx.update(A.acceptanceLinks).set({ acceptedAt: now, contentHash: set.contentHash, otpHash: null, otpExpiresAt: null })
-      .where(and(eq(A.acceptanceLinks.id, link.id), isNull(A.acceptanceLinks.acceptedAt))).returning({ id: A.acceptanceLinks.id });
+      // The expiry is checked again here because cancelling the offer closes the link.
+      .where(and(eq(A.acceptanceLinks.id, link.id), isNull(A.acceptanceLinks.acceptedAt), gt(A.acceptanceLinks.expiresAt, now))).returning({ id: A.acceptanceLinks.id });
     if (!done.length) return false;
     const ids = set.letters.map((l) => l.id);
     if (ids.length) await tx.update(A.letters).set({ status: "accepted" }).where(inArray(A.letters.id, ids));
@@ -255,7 +257,7 @@ r.post("/onboarding/:token/submit", wrap(async (req, res) => {
     documents, submittedAt: new Date().toISOString(),
   };
   const done = await db.update(A.onboardingLinks).set({ submitted, completedAt: new Date() })
-    .where(and(eq(A.onboardingLinks.id, link.id), isNull(A.onboardingLinks.completedAt))).returning({ id: A.onboardingLinks.id });
+    .where(and(eq(A.onboardingLinks.id, link.id), isNull(A.onboardingLinks.completedAt), gt(A.onboardingLinks.expiresAt, new Date()))).returning({ id: A.onboardingLinks.id });
   if (!done.length) throw new HttpError(400, GENERIC);
   onbOtps.delete(th);
   await logAudit(`candidate:cand_${hmac(th, "subject").slice(0, 24)}`, "onboarding.submit", "onboarding_link", link.id, { documents: documents.length });

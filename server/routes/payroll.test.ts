@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fyStartMonth, monthsRemainingInFy, priorMonthsInFy, sumTdsYtd, employmentWindow, employmentGapX2, lossOfPayX2, esc, rulesSchema, nextAdviceRef, maskAccount, monthDays } from "./payrollHelpers";
-import { aggregateClaims, approverTier, lastMonths, nextApprovalStatus } from "./reimbursementHelpers";
+import { aggregateClaims, approvalStep, approverTier, claimActions, lastMonths, nextApprovalStatus, type ClaimViewer } from "./reimbursementHelpers";
 
 test("FY months remaining", () => {
   assert.equal(monthsRemainingInFy("2026-04"), 12);
@@ -63,6 +63,28 @@ test("approval tiers and state machine", () => {
   assert.equal(nextApprovalStatus("verified", "ceo", "manager"), "manager_approved");
   assert.equal(nextApprovalStatus("manager_approved", "ceo", "hr_admin"), "approved");
   assert.equal(nextApprovalStatus("submitted", "finance", "finance"), null);
+});
+test("claim actions shown to each viewer", () => {
+  const nobody: ClaimViewer = { isSelf: false, isManagerOf: false, isFinance: false, isHr: false, claimantHasManager: true };
+  const fin = { ...nobody, isFinance: true }, mgr = { ...nobody, isManagerOf: true }, hr = { ...nobody, isHr: true };
+  const none = { verify: false, approve: false, reject: false, noteRequired: null };
+  assert.deepEqual(claimActions("submitted", "finance", fin), { verify: true, approve: false, reject: true, noteRequired: null });
+  assert.deepEqual(claimActions("submitted", "finance", hr), none);
+  assert.deepEqual(claimActions("submitted", "manager", mgr), { ...none, reject: true });
+  assert.deepEqual(claimActions("verified", "manager", mgr), { ...none, approve: true, reject: true });
+  assert.deepEqual(claimActions("verified", "manager", fin), { ...none, reject: true });
+  // Nobody acts on their own claim, whatever roles they hold.
+  assert.deepEqual(claimActions("submitted", "finance", { isSelf: true, isManagerOf: true, isFinance: true, isHr: true, claimantHasManager: true }), none);
+  // HR records the CEO sign-off with a note, and stands in when there is no manager on record.
+  const ceo = claimActions("manager_approved", "ceo", hr);
+  assert.ok(ceo.approve && ceo.reject && ceo.noteRequired);
+  assert.equal(claimActions("verified", "manager", hr).approve, false);
+  const standIn = approvalStep("verified", "manager", { ...hr, claimantHasManager: false });
+  assert.equal(standIn?.next, "approved"); assert.ok(standIn?.noteRequired);
+  assert.equal(approvalStep("verified", "ceo", { ...hr, claimantHasManager: false })?.next, "manager_approved");
+  // Decided claims have no buttons, and without a policy nothing can be approved.
+  for (const s of ["approved", "rejected", "paid"] as const) assert.deepEqual(claimActions(s, "finance", fin), none);
+  assert.equal(claimActions("verified", null, fin).approve, false);
 });
 test("analytics aggregation", () => {
   assert.deepEqual(lastMonths("2026-02", 3), ["2025-12", "2026-01", "2026-02"]);

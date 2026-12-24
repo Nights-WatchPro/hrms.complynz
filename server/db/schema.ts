@@ -116,7 +116,7 @@ export const companyBank = pgTable("hr_company_bank", {
 // ---------- letters, hiring, onboarding ----------
 export const candidates = pgTable("hr_candidates", {
   id: id(), fullName: text("full_name").notNull(), email: text("email").notNull(), phone: text("phone"),
-  position: text("position"), departmentId: uuid("department_id"), status: text("status").notNull().default("new"), // new|offered|accepted|joined|declined
+  position: text("position"), departmentId: uuid("department_id"), status: text("status").notNull().default("new"), // new|offered|accepted|joined|declined|cancelled
   expectedJoining: date("expected_joining"), createdBy: text("created_by").notNull(), createdAt: created(),
 });
 export const letters = pgTable("hr_letters", {

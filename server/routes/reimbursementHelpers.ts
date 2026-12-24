@@ -42,6 +42,35 @@ export function nextApprovalStatus(status: ClaimStatus, tier: Tier, role: Approv
   return null;
 }
 
+/** What the person looking at a claim is, relative to that claim. */
+export interface ClaimViewer { isSelf: boolean; isManagerOf: boolean; isFinance: boolean; isHr: boolean; claimantHasManager: boolean }
+
+/** The approval this viewer can give right now, or null. The approve route and the queue both use this, so buttons match the rules. */
+export function approvalStep(status: ClaimStatus, tier: Tier, v: ClaimViewer): { next: ClaimStatus; role: ApproveRole; noteRequired: string | null } | null {
+  if (v.isSelf) return null;
+  for (const role of [v.isManagerOf && "manager", v.isFinance && "finance", v.isHr && "hr_admin"] as const) {
+    if (!role) continue;
+    const next = nextApprovalStatus(status, tier, role);
+    if (next) return { next, role, noteRequired: role === "hr_admin" && next === "approved" ? "A note recording the CEO approval is required" : null };
+  }
+  // An employee without a manager on record: hr_admin may stand in for the manager, with a note.
+  if (!v.claimantHasManager && v.isHr && status === "verified" && tier !== "finance")
+    return { next: tier === "ceo" ? "manager_approved" : "approved", role: "hr_admin", noteRequired: "A note is required: this employee has no manager on record" };
+  return null;
+}
+
+export const isOpenClaim = (status: string) => status === "submitted" || status === "verified" || status === "manager_approved";
+export function canReject(status: ClaimStatus, v: ClaimViewer): boolean {
+  return !v.isSelf && isOpenClaim(status) && (v.isFinance || v.isManagerOf || (status === "manager_approved" && v.isHr));
+}
+
+export interface ClaimActions { verify: boolean; approve: boolean; reject: boolean; noteRequired: string | null }
+/** The buttons to show this viewer on a claim. Approval needs a policy (for the tier), so tier is null without one. */
+export function claimActions(status: ClaimStatus, tier: Tier | null, v: ClaimViewer): ClaimActions {
+  const step = tier ? approvalStep(status, tier, v) : null;
+  return { verify: status === "submitted" && v.isFinance && !v.isSelf, approve: !!step, reject: canReject(status, v), noteRequired: step?.noteRequired ?? null };
+}
+
 // ---------- analytics ----------
 export function lastMonths(endMonth: string, n: number): string[] {
   let [y, m] = endMonth.split("-").map(Number);

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { env } from "../env";
 import { wrap, parse, HttpError } from "./util";
@@ -9,7 +9,7 @@ import { encryptField, decryptField, hmac, maskTail, newToken } from "../lib/cry
 import { sendEmail } from "../lib/email";
 import { removeStoredFiles } from "../lib/files";
 import { renderLetter } from "../lib/letterHtml";
-import { LETTER_TYPES, COMPANY_DEFAULTS, SIGNATORY_KEYS, digitallySignable, signatoryLabel, letterDownloadable, letterFileName, letterLabel, type CompanyProfile } from "../../shared/hr/letters";
+import { LETTER_TYPES, COMPANY_DEFAULTS, OFFER_LETTER_TYPES, canCancelOffer, liveOffers, SIGNATORY_KEYS, digitallySignable, signatoryLabel, letterDownloadable, letterFileName, letterLabel, type CompanyProfile } from "../../shared/hr/letters";
 import { letterContext, liveLetterParts } from "../lib/letterContext";
 import { letterSeats } from "../lib/letterSigners";
 import { signLetter } from "../lib/letterSignature";
@@ -19,7 +19,7 @@ import { need, requireHr, idParam, dateStr } from "../lib/routeHelpers";
 import { nextEmployeeCode } from "../../shared/hr/misc";
 import { allocLetterRef, reservedEmployeeCodes } from "../lib/refCodes";
 import { canAccess } from "../../shared/hr/access";
-import { fillEmail } from "../../shared/hr/emailTemplates";
+import { emailTemplateDef, fillEmail } from "../../shared/hr/emailTemplates";
 import { candidateSteps, copyForLink } from "../../shared/hr/onboardingChecklist";
 import { textPlaceholderValues } from "../lib/policyValues";
 import { currentChecklist } from "./configMore";
@@ -108,6 +108,46 @@ r.delete("/candidates/:id", wrap(async (req, res) => {
     lettersRemoved: out.lets.map((l) => ({ type: l.type, refNo: l.refNo, status: l.status })), refsReleased: released, employeeCodeReleased: out.codes, documentsRemoved: out.storageKeys.length,
   });
   res.json({ removed: true, refsReleased: released, employeeCodeReleased: out.codes });
+}));
+
+/**
+ * Cancels a candidate's offer after a change of plan. Every offer letter is withdrawn (kept for the record), open acceptance
+ * and onboarding links stop working, and the candidate leaves the pipeline. HR must say whether to email the candidate;
+ * nothing is sent unless sendEmail is true. A new offer can be made later.
+ */
+r.post("/candidates/:id/cancel-offer", wrap(async (req, res) => {
+  need(req, "hiring.manage", "all"); need(req, "letters.generate", "all");
+  const id = idParam(req);
+  const b = parse(z.object({ sendEmail: z.boolean({ required_error: "Choose whether to email the candidate" }), reason: z.string().trim().max(300).optional() }), req.body ?? {});
+  // Prepared first, so a problem with the template cannot leave the offer cancelled without an answer to HR.
+  const def = emailTemplateDef("offer_revoked")!;
+  const [tpl] = b.sendEmail ? await db.select().from(A.emailTemplates).where(eq(A.emailTemplates.key, def.key)).limit(1) : [];
+  const values = b.sendEmail ? await textPlaceholderValues() : {};
+  const out = await db.transaction(async (tx) => {
+    // Same lock as joining and removal, so an offer is not cancelled while the candidate becomes an employee.
+    await tx.execute(sql`select pg_advisory_xact_lock(7102)`);
+    const [c] = await tx.select().from(A.candidates).where(eq(A.candidates.id, id)).limit(1);
+    if (!c) throw new HttpError(404, "Not found");
+    if (c.status === "joined") throw new HttpError(409, "This candidate has joined and has an employee record. Use the exit process in People instead.");
+    const lets = await tx.select({ id: A.letters.id, type: A.letters.type, refNo: A.letters.refNo, status: A.letters.status }).from(A.letters).where(eq(A.letters.candidateId, id));
+    if (!canCancelOffer(c.status, lets)) throw new HttpError(409, "There is no offer to cancel");
+    const now = new Date();
+    // Links before letters, the order the acceptance page uses, so accepting and cancelling at once cannot deadlock.
+    if (lets.length) await tx.update(A.acceptanceLinks).set({ expiresAt: now, otpHash: null, otpExpiresAt: null })
+      .where(and(inArray(A.acceptanceLinks.letterId, lets.map((l) => l.id)), gt(A.acceptanceLinks.expiresAt, now)));
+    await tx.update(A.onboardingLinks).set({ expiresAt: now }).where(and(eq(A.onboardingLinks.candidateId, id), isNull(A.onboardingLinks.completedAt), gt(A.onboardingLinks.expiresAt, now)));
+    await tx.update(A.letters).set({ status: "void", reviewNote: `Offer cancelled${b.reason ? `: ${b.reason}` : ""}` })
+      .where(and(eq(A.letters.candidateId, id), inArray(A.letters.type, OFFER_LETTER_TYPES), ne(A.letters.status, "void")));
+    await tx.update(A.candidates).set({ status: "cancelled" }).where(eq(A.candidates.id, id));
+    return { c, withdrawn: liveOffers(lets) };
+  });
+  const vars = { ...values, name: out.c.fullName };
+  const t = tpl ?? def;
+  const emailed = b.sendEmail ? await sendEmail({ to: out.c.email, subject: fillEmail(t.subject, vars), text: fillEmail(t.body, vars) }) : false;
+  await logAudit(req.actor!.email, "offer.cancel", "candidate", id, {
+    previousStatus: out.c.status, reason: b.reason ?? null, letters: out.withdrawn.map((l) => ({ type: l.type, refNo: l.refNo, status: l.status })), emailRequested: b.sendEmail, emailed,
+  });
+  res.json({ cancelled: true, refs: out.withdrawn.map((l) => l.refNo).sort(), emailRequested: b.sendEmail, emailed });
 }));
 
 // ---------- letters ----------
@@ -272,8 +312,10 @@ r.post("/letters/:id/issue", wrap(async (req, res) => {
     if (l?.status === "approved" && l.role) throw new HttpError(409, `This letter is waiting for the ${signatoryLabel(l.role)} to sign it digitally`);
     throw new HttpError(409, "A letter can be issued only after the CEO approves it");
   }
-  if (row.candidateId && (row.type === "offer_short" || row.type === "offer_full")) {
-    await db.update(A.candidates).set({ status: "offered" }).where(and(eq(A.candidates.id, row.candidateId), eq(A.candidates.status, "new")));
+  if (row.candidateId && OFFER_LETTER_TYPES.includes(row.type)) {
+    // A new offer also brings back a candidate whose earlier offer was cancelled.
+    const from = row.type === "internship_offer" ? ["cancelled"] : ["new", "cancelled"];
+    await db.update(A.candidates).set({ status: "offered" }).where(and(eq(A.candidates.id, row.candidateId), inArray(A.candidates.status, from)));
   }
   await logAudit(req.actor!.email, "letter.issue", "letter", row.id, { type: row.type, refNo: row.refNo });
   res.json(row);
@@ -457,8 +499,12 @@ r.get("/hiring/pipeline", wrap(async (req, res) => {
   const offerOf = (cid: string) => lets.filter((l) => l.candidateId === cid && (l.type === "offer_short" || l.type === "offer_full") && l.status !== "void");
   const stageOf = (c: (typeof cands)[number]): string | null => {
     if (c.status === "joined" || c.status === "declined") return null;
+    const mine = lets.filter((l) => l.candidateId === c.id);
+    if (c.status === "cancelled" && !liveOffers(mine).length) return null;
     const o = offerOf(c.id);
-    const done = onb.filter((x) => x.candidateId === c.id);
+    // Onboarding from before a withdrawn or cancelled offer does not count until the replacement offer is accepted.
+    const replaced = c.status !== "accepted" && o.length > 0 && !o.some((l) => l.status === "accepted") && mine.some((l) => l.status === "void" && OFFER_LETTER_TYPES.includes(l.type));
+    const done = replaced ? [] : onb.filter((x) => x.candidateId === c.id);
     if (done.some((x) => x.completedAt)) return "Ready to join";
     if (done.length) return "Joining details";
     if (c.status === "accepted" || o.some((l) => l.status === "accepted")) return "Accepted";
@@ -497,6 +543,7 @@ r.post("/candidates/:id/onboarding-link", wrap(async (req, res) => {
   const b = parse(z.object({ steps: z.array(z.string().regex(STEP_RE)).min(1).max(12).optional() }), req.body);
   const [c] = await db.select().from(A.candidates).where(eq(A.candidates.id, idParam(req))).limit(1);
   if (!c) throw new HttpError(404, "Not found");
+  if (c.status === "cancelled") throw new HttpError(409, "This candidate's offer was cancelled. Issue a new offer first.");
   // The link keeps its own copy of the default onboarding checklist, so later edits in Configuration do not change it.
   const def = await currentChecklist();
   const steps = b.steps ?? candidateSteps(def);
@@ -571,6 +618,7 @@ r.post("/candidates/:id/convert", wrap(async (req, res) => {
   const [c] = await db.select().from(A.candidates).where(eq(A.candidates.id, id)).limit(1);
   if (!c) throw new HttpError(404, "Not found");
   if (c.status === "joined") throw new HttpError(409, "Already converted");
+  if (c.status === "cancelled") throw new HttpError(409, "This candidate's offer was cancelled. Issue a new offer first.");
   const [link] = await db.select().from(A.onboardingLinks).where(and(eq(A.onboardingLinks.candidateId, id), sql`${A.onboardingLinks.completedAt} is not null`)).orderBy(desc(A.onboardingLinks.completedAt)).limit(1);
   if (!link) throw new HttpError(409, "The candidate has not completed onboarding");
   const s = (link.submitted ?? {}) as Submission;
@@ -579,6 +627,8 @@ r.post("/candidates/:id/convert", wrap(async (req, res) => {
   if (!joiningDate) throw new HttpError(400, "joiningDate is required");
   const emp = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(7102)`);
+    const joined = await tx.update(A.candidates).set({ status: "joined" }).where(and(eq(A.candidates.id, id), notInArray(A.candidates.status, ["joined", "cancelled"]))).returning({ id: A.candidates.id });
+    if (!joined.length) throw new HttpError(409, "This candidate has just joined, or their offer was cancelled. Refresh and check.");
     const codes = (await tx.select({ code: A.employees.code }).from(A.employees)).map((x) => x.code);
     // Keep the code printed on the candidate's offer letter when it is still free.
     const offers = await tx.select({ payload: A.letters.payload }).from(A.letters)
@@ -593,7 +643,6 @@ r.post("/candidates/:id/convert", wrap(async (req, res) => {
     }).returning();
     const fileIds = (s.documents ?? []).map((d) => d.fileId);
     if (fileIds.length) await tx.update(A.files).set({ ownerEmployeeId: e.id }).where(inArray(A.files.id, fileIds));
-    await tx.update(A.candidates).set({ status: "joined" }).where(eq(A.candidates.id, id));
     await tx.update(A.letters).set({ employeeId: e.id }).where(eq(A.letters.candidateId, id));
     // The consents chosen on the offer acceptance page move to the employee's consent log.
     const carried = await carryOfferConsents(tx, id, e.id);
