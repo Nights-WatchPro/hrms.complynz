@@ -3,7 +3,7 @@ import { z } from "zod";
 import { and, desc, eq, inArray, gte, isNotNull } from "drizzle-orm";
 import { db, schema } from "../db";
 import { scopeFor, canAccess } from "../../shared/hr/access";
-import { checkClaim, isFoodClaim, type ReimbPolicy } from "../../shared/hr/reimbursement";
+import { checkClaim, isFoodClaim, policyError, type ReimbPolicy } from "../../shared/hr/reimbursement";
 import { logAudit } from "../lib/audit";
 import { saveFile, readFileBytes } from "../lib/files";
 import { HttpError, parse, wrap } from "./util";
@@ -78,8 +78,8 @@ r.post("/reimbursement/claims", wrap(async (req, res) => {
     foodClaimedSameDayPaise = sameDay.filter((c) => c.status !== "rejected" && isFoodClaim(c)).reduce((t, c) => t + c.amountPaise, 0);
   }
   const check = checkClaim({ category: b.category, mode: b.mode, distanceKm: b.distanceKm, amountPaise: b.amountPaise, hasBill: !!b.bill, expenseDate: b.expenseDate, submittedOn: todayIst(), month: b.month, foodClaimedSameDayPaise, ownStay: b.category === "travel" && b.ownStay }, policy);
-  const blocking = check.flags.filter((f) => f.blocking);
-  if (blocking.length) return res.status(400).json({ error: "Claim does not meet policy", flags: check.flags, expectedAmountPaise: check.expectedAmountPaise });
+  const refused = policyError(check.flags);
+  if (refused) return res.status(400).json({ error: refused, flags: check.flags, expectedAmountPaise: check.expectedAmountPaise });
   let billFileId: string | undefined;
   if (b.bill) {
     try { billFileId = (await saveFile({ kind: "bill", buf: Buffer.from(b.bill.dataBase64.replace(/^data:[^,]+,/, ""), "base64"), name: b.bill.name, mime: b.bill.mime, uploadedBy: a.email, ownerEmployeeId: a.employeeId })).id; }

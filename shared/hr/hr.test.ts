@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isWorkingDay, leaveDaysX2, entitlementX2, paidDaysX2, type CalendarSettings } from "./leave";
-import { checkClaim, type ReimbPolicy } from "./reimbursement";
+import { checkClaim, policyError, type ReimbPolicy } from "./reimbursement";
 import { buildAdvice, toCsv } from "./bankAdvice";
 import { nextEmployeeCode, letterRef, lowestFreeSeq, upcomingEvents, shouldShowResults } from "./misc";
 
@@ -27,6 +27,18 @@ test("entitlement prorates by joining month for monthly accrual", () => {
   assert.equal(paidDaysX2(30, 4), 56);
 });
 const pol: ReimbPolicy = { ratePerKmPaise: { self_car: 1000, two_wheeler: 500 }, billRequiredAbovePaise: 50000, managerApprovalAbovePaise: 500000, ceoApprovalAbovePaise: 1000000, submitWithinDays: 7 };
+test("reimbursement: a refused claim says which rule failed", () => {
+  const policy = { ...pol, ratePerKmPaise: { car: 1000 }, foodPerDayPaise: 50000 };
+  const base = { category: "travel" as const, mode: "car", amountPaise: 121700, hasBill: true, expenseDate: "2026-11-06", submittedOn: "2026-12-24", month: "2026-12" };
+  const why = (over: object) => policyError(checkClaim({ ...base, ...over }, policy).flags);
+  // The month mismatch on this claim is only a warning, so it is not given as a reason.
+  assert.equal(why({}), "Claim does not meet policy. Enter the distance in km: car travel is paid at ₹10 per km.");
+  assert.equal(why({ distanceKm: 100 }), "Claim does not meet policy. Amount must be ₹1,000 (100 km at ₹10 per km for car), but ₹1,217 was entered.");
+  assert.equal(why({ mode: "taxi", hasBill: false }), "Claim does not meet policy. Attach a bill: it is required for claims above ₹500.");
+  assert.match(why({ hasBill: false })!, /Enter the distance.*Attach a bill/);
+  assert.match(why({ category: "food", mode: undefined })!, /Food is capped at ₹500 a day/);
+  assert.equal(why({ mode: "taxi" }), null);
+});
 test("reimbursement: rate check, bill rule, approver tier, lateness", () => {
   const base = { category: "travel" as const, mode: "self_car", distanceKm: 20, amountPaise: 20000, hasBill: false, expenseDate: "2026-10-05", submittedOn: "2026-11-03", month: "2026-10" };
   assert.equal(checkClaim(base, pol).flags.length, 0);
