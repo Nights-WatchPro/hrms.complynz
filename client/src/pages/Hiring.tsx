@@ -2,12 +2,14 @@ import { Link } from "wouter";
 import { useEffect, useRef, useState } from "react";
 import { KIND_LABEL, candidateSteps, type ChecklistItem, type LinkChecklist } from "../../../shared/hr/onboardingChecklist";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LETTER_STATUS_LABEL, letterDef, letterDownloadable } from "../../../shared/hr/letters";
+import { LETTER_STATUS_LABEL, canCancelOffer, liveOffers, letterDef, letterDownloadable } from "../../../shared/hr/letters";
 import { FieldInput } from "./Letters";
 import { DataTable } from "../lib/DataTable";
 import { api } from "../lib/api";
 import { Card, Chip, ErrorNote, Field, Page } from "../lib/ui";
 import { downloadLetter, openHtml } from "../lib/openHtml";
+import { Modal } from "../lib/gz";
+import "../gz.css";
 
 type Candidate = { id: string; fullName: string; email: string; phone: string | null; position: string | null; status: string; expectedJoining: string | null };
 type Letter = { id: string; type: string; refNo: string; status: string; reviewNote?: string | null; payload?: Record<string, unknown> | null };
@@ -16,7 +18,7 @@ type Onb = { id: string; steps: string[]; expiresAt: string; completedAt: string
   documents: { fileId: string; kind: string; name: string }[]; submittedAt: string | null } };
 type Shared = { linkPath: string; expiresAt: string; emailed: boolean; emailRequested?: boolean };
 
-const tone = (s: string) => (s === "accepted" || s === "joined" || s === "issued" ? "ok" : s === "offered" ? "info" : s === "declined" ? "bad" : s === "draft" ? "warn" : "mute") as "ok" | "info" | "bad" | "warn" | "mute";
+const tone = (s: string) => (s === "accepted" || s === "joined" || s === "issued" ? "ok" : s === "offered" ? "info" : s === "declined" || s === "cancelled" ? "bad" : s === "draft" ? "warn" : "mute") as "ok" | "info" | "bad" | "warn" | "mute";
 const STEPS = [
   { key: "details", label: "Personal details", hint: "Name, date of birth, phone, address" },
   { key: "kyc", label: "PAN", hint: "Stored encrypted; shown to HR masked" },
@@ -85,10 +87,10 @@ function Letters({ c }: { c: Candidate }) {
   const seeded = useRef(false);
   useEffect(() => {
     if (seeded.current || !letters.data) return;
-    seeded.current = true;
     const last = letters.data.filter((l) => l.status === "void" && (l.type === "offer_full" || l.type === "offer_short"))
       .sort((a, b) => (a.type === b.type ? 0 : a.type === "offer_full" ? -1 : 1))[0];
     if (!last?.payload) return;
+    seeded.current = true;
     const { ndaDate: _n, validUntil: _v, ...terms } = last.payload as Record<string, unknown>;
     setForm((cur) => ({ ...cur, ...Object.fromEntries(Object.entries(terms).filter(([k, v]) => v != null && v !== "" && (cur[k] == null || cur[k] === ""))) }));
   }, [letters.data]);
@@ -116,11 +118,14 @@ function Letters({ c }: { c: Candidate }) {
   // Withdrawn letters do not count: once both formats are withdrawn (or discarded), HR can make a fresh pair.
   const live = (type: string) => list.some((l) => l.type === type && l.status !== "void");
   const hasOffers = live("offer_short") && live("offer_full");
+  // After a cancelled offer the form stays closed until HR decides to make a new one.
+  const [again, setAgain] = useState(false);
+  const closed = c.status === "cancelled" && !liveOffers(list).length && !again;
   const withdrawn = !hasOffers && list.some((l) => l.status === "void" && (l.type === "offer_short" || l.type === "offer_full"));
   return (
     <Card><h2>Offer letters</h2>
       {list.length > 0 && <div style={{ overflowX: "auto" }}><table className="t"><thead><tr><th>Letter</th><th>Ref</th><th>Status</th><th></th></tr></thead><tbody>
-        {list.map((l) => <tr key={l.id}><td>{typeLabel(l.type)}</td><td>{l.refNo}</td><td><Chip tone={tone(l.status)}>{LETTER_STATUS_LABEL[l.status] ?? l.status}</Chip>{l.reviewNote && l.status === "draft" && <div className="k">CEO note: {l.reviewNote}</div>}</td>
+        {list.map((l) => <tr key={l.id}><td>{typeLabel(l.type)}</td><td>{l.refNo}</td><td><Chip tone={tone(l.status)}>{LETTER_STATUS_LABEL[l.status] ?? l.status}</Chip>{l.reviewNote && l.status === "draft" && <div className="k">CEO note: {l.reviewNote}</div>}{l.reviewNote && l.status === "void" && <div className="k">{l.reviewNote}</div>}</td>
           <td className="row-gap"><button className="btn" onClick={() => openHtml(`/letters/${l.id}/html`)}>Preview</button>
             {letterDownloadable(l.status, true) && <button className="btn" title="Opens the print dialog: choose Save as PDF" disabled={dl.isPending} onClick={() => dl.mutate(l.id)}>Download PDF</button>}
             {(l.status === "draft" || l.status === "pending_approval") && ceo && <button className="btn p" disabled={issue.isPending} onClick={() => issue.mutate({ id: l.id, step: "approve" })}>Approve as CEO</button>}
@@ -141,7 +146,8 @@ function Letters({ c }: { c: Candidate }) {
         <ErrorNote error={share.error} />
       </div>}
       {shared && <CopyLink shared={shared} title="Acceptance link created" />}
-      {!hasOffers && <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} style={{ marginTop: 12 }}>
+      {closed && <div className="note" style={{ marginTop: 12 }}>This offer was cancelled. The withdrawn letters stay here for the record. <button className="btn" onClick={() => setAgain(true)}>Make a new offer</button></div>}
+      {!hasOffers && !closed && <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} style={{ marginTop: 12 }}>
         {withdrawn && <p className="note">The earlier offer was withdrawn. Check the terms below, copied from it, and create a new pair. The withdrawn letters stay above for the record.</p>}
         <p className="k">Creates both the one-page and the full offer letter from these terms. Blank fields show as highlighted placeholders. Both go to the CEO for approval before they can be issued.</p>
         <div className="grid">{OFFER_FIELDS.map((f) => <Field key={f.key} label={f.label}><FieldInput f={f} v={form[f.key]} set={(x) => setForm({ ...form, [f.key]: x })} />{f.hint && <span className="k">{f.hint}</span>}</Field>)}</div>
@@ -201,10 +207,10 @@ function Onboarding({ c }: { c: Candidate }) {
         <span><strong>{s.label}</strong><br /><span className="k">{s.hint}</span></span></label>)}
       {def.data && <p className="k">The link copies the default onboarding checklist (version {def.data.current.version || "starting list"}, {def.data.current.items.length} items). <Link href="/admin/config?tab=onboarding">Edit it in Configuration → Onboarding</Link>.</p>}
       <ErrorNote error={create.error ?? tick.error} />
-      <p><button className="btn p" disabled={create.isPending || !steps.length} onClick={() => create.mutate()}>Create onboarding link</button></p>
+      <p><button className="btn p" disabled={create.isPending || !steps.length || c.status === "cancelled"} onClick={() => create.mutate()}>Create onboarding link</button>{c.status === "cancelled" && <span className="k"> The offer was cancelled. Issue a new offer first.</span>}</p>
       {shared && <CopyLink shared={shared} title="Onboarding link created" />}
       {(subs.data ?? []).map((o) => <div key={o.id} style={{ borderTop: "1px solid var(--line)", paddingTop: 10, marginTop: 10 }}>
-        <p style={{ margin: 0 }}><Chip tone={o.completedAt ? "ok" : "warn"}>{o.completedAt ? "Submitted" : "Waiting"}</Chip> <span className="k">Link created {o.createdAt.slice(0, 10)}, expires {o.expiresAt.slice(0, 10)}, steps: {o.steps.join(", ")}</span></p>
+        <p style={{ margin: 0 }}><Chip tone={o.completedAt ? "ok" : c.status === "cancelled" ? "mute" : "warn"}>{o.completedAt ? "Submitted" : c.status === "cancelled" ? "Closed" : "Waiting"}</Chip> <span className="k">Link created {o.createdAt.slice(0, 10)}, expires {o.expiresAt.slice(0, 10)}, steps: {o.steps.join(", ")}</span></p>
         {o.checklist && <div className="onb-checklist"><p className="k" style={{ margin: "8px 0 4px" }}>HR checklist (version {o.checklist.version})</p>
           {o.checklist.items.filter((i) => i.kind !== "candidate_step").map((i) => <label key={i.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "4px 0", fontSize: 14 }}>
             <input type="checkbox" checked={i.done} disabled={tick.isPending} onChange={(e) => tick.mutate({ link: o.id, item: i.id, done: e.target.checked })} />
@@ -225,6 +231,7 @@ function Convert({ c, onDone }: { c: Candidate; onDone: () => void }) {
   const [f, setF] = useState({ workEmail: "", joiningDate: c.expectedJoining ?? "" });
   const m = useMutation({ mutationFn: () => api<{ id: string; code: string }>(`/candidates/${c.id}/convert`, { body: { workEmail: f.workEmail, joiningDate: f.joiningDate || undefined } }), onSuccess: onDone });
   if (c.status === "joined") return <Card><h2>Employee record</h2><p>This candidate has joined and has an employee record.</p></Card>;
+  if (c.status === "cancelled") return <Card><h2>Convert to employee</h2><p>The offer was cancelled, so this candidate cannot be converted. Issue a new offer first.</p></Card>;
   return (
     <Card><h2>Convert to employee</h2>
       <p className="k">Needs a completed onboarding submission. Creates the employee record from the submitted details.</p>
@@ -255,6 +262,38 @@ function useRemoveCandidate(onDone: (r: Removed) => void) {
     if (reason !== null) m.mutate({ id, reason: reason.trim() });
   };
   return { ask, pending: m.isPending };
+}
+
+type Cancelled = { cancelled: boolean; refs: string[]; emailRequested: boolean; emailed: boolean };
+/** Cancels an offer after a change of plan. HR has to choose whether the candidate is emailed; neither answer is preselected. */
+function CancelOffer({ c, letters, onClose, onDone }: { c: Candidate; letters: Letter[]; onClose: () => void; onDone: (r: Cancelled) => void }) {
+  const qc = useQueryClient();
+  const [email, setEmail] = useState<boolean | null>(null);
+  const [reason, setReason] = useState("");
+  const live = liveOffers(letters);
+  const reached = live.some((l) => l.status === "issued" || l.status === "accepted");
+  const m = useMutation({
+    mutationFn: () => api<Cancelled>(`/candidates/${c.id}/cancel-offer`, { body: { sendEmail: email, reason: reason.trim() || undefined } }),
+    onSuccess: (r) => { ["candidates", "pipeline", "letters", "onb"].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); onDone(r); },
+  });
+  return (
+    <Modal title="Cancel offer" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (email !== null) m.mutate(); }}>
+        <p style={{ marginTop: 0 }}>This withdraws {c.fullName}'s offer ({live.map((l) => l.refNo).join(", ")}){c.status === "accepted" ? ", which they have already accepted" : ""}. Open acceptance and onboarding links stop working. The candidate and the letters stay on record, and you can make a new offer later.</p>
+        <Field label="Reason (optional, not shared with the candidate)"><input maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        <fieldset style={{ border: 0, padding: 0, margin: "16px 0" }}>
+          <legend style={{ fontWeight: 700, padding: 0, marginBottom: 6 }}>Send a revocation email to the candidate?</legend>
+          <label style={{ display: "flex", gap: 10, padding: "8px 0", alignItems: "flex-start" }}><input type="radio" name="revoke-email" required checked={email === true} onChange={() => setEmail(true)} />
+            <span>Yes, email {c.email}<br /><span className="k">To change the wording: Configuration, Letter and email templates, "Offer cancelled".</span></span></label>
+          <label style={{ display: "flex", gap: 10, padding: "8px 0", alignItems: "flex-start" }}><input type="radio" name="revoke-email" checked={email === false} onChange={() => setEmail(false)} />
+            <span>No, do not email<br /><span className="k">{reached ? "The candidate is not told. Contact them yourself if they have seen the offer." : "The offer was not issued yet, so the candidate may not know about it."}</span></span></label>
+        </fieldset>
+        <ErrorNote error={m.error} />
+        <div className="row-gap"><button className="btn p" disabled={m.isPending || email === null}>{email ? "Cancel offer and send email" : "Cancel offer"}</button>
+          <button type="button" className="btn" disabled={m.isPending} onClick={onClose}>Keep offer</button></div>
+      </form>
+    </Modal>
+  );
 }
 
 type Pipeline = { stages: string[]; pipeline: { id: string; name: string; position: string | null; expectedJoining: string | null; stage: string }[];
@@ -300,16 +339,22 @@ export default function Hiring() {
   const open = (id: string) => { select(id); setTab("candidates"); };
   const [removed, setRemoved] = useState<string | null>(null);
   const remove = useRemoveCandidate((r) => { setSel(null); setRemoved(r.refsReleased.length || r.employeeCodeReleased.length ? `Candidate removed. Freed for reuse: ${[...r.refsReleased, ...r.employeeCodeReleased].join(", ")}.` : "Candidate removed."); });
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelled, setCancelled] = useState<{ ok: boolean; text: string } | null>(null);
   const candLetters = useQuery({ queryKey: ["letters", sel], queryFn: () => api<Letter[]>(`/letters?candidateId=${sel}`), enabled: !!sel });
   return (
     <Page title="Hiring and onboarding" actions={<button className="btn p" onClick={() => setAdding(!adding)}>{adding ? "Close" : "Add candidate"}</button>}>
       <ErrorNote error={list.error} />
       {removed && <div className="note ok" role="status">{removed} <button className="btn" onClick={() => setRemoved(null)}>Dismiss</button></div>}
+      {cancelled && <div className={`note ${cancelled.ok ? "ok" : "warn"}`} role="status">{cancelled.text} <button className="btn" onClick={() => setCancelled(null)}>Dismiss</button></div>}
+      {cancelling && c && <CancelOffer c={c} letters={candLetters.data ?? []} onClose={() => setCancelling(false)} onDone={(r) => { setCancelling(false); setCancelled({ ok: r.emailed || !r.emailRequested,
+        text: `Offer to ${c.fullName} cancelled. ${r.emailed ? `A revocation email was sent to ${c.email}.` : r.emailRequested ? `The revocation email could not be sent, so write to ${c.email} yourself.` : "No email was sent."}` }); }} />}
       {adding && <AddCandidate onDone={() => { setAdding(false); qc.invalidateQueries({ queryKey: ["candidates"] }); qc.invalidateQueries({ queryKey: ["pipeline"] }); }} />}
       <div className="tabs" role="tablist">{[["pipeline", "Pipeline"], ["candidates", "Candidates"]].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => { setTab(k); setSel(null); }}>{l}</button>)}</div>
       {tab === "pipeline" && <PipelineBoard onOpen={open} />}
       {tab === "candidates" && c && <><div className="row-gap" style={{ alignItems: "center", margin: "4px 0 8px" }}><button className="btn" onClick={() => setSel(null)}>← All candidates</button><h2 style={{ margin: 0 }}>{c.fullName}</h2><Chip tone={tone(c.status)}>{c.status}</Chip><span className="k">{[c.position, c.email].filter(Boolean).join(" · ")}</span>
-        {c.status !== "joined" && <button className="btn" style={{ marginLeft: "auto" }} disabled={remove.pending} onClick={() => remove.ask(c.id, c.fullName, (candLetters.data ?? []).map((l) => l.refNo))}>Remove candidate</button>}</div>
+        {c.status !== "joined" && <div className="row-gap" style={{ marginLeft: "auto" }}>{canCancelOffer(c.status, candLetters.data ?? []) && <button className="btn" onClick={() => { setCancelled(null); setCancelling(true); }}>Cancel offer</button>}
+          <button className="btn" disabled={remove.pending} onClick={() => remove.ask(c.id, c.fullName, (candLetters.data ?? []).map((l) => l.refNo))}>Remove candidate</button></div>}</div>
         <Letters key={"l" + c.id} c={c} /><ConsentChoices key={"cc" + c.id} c={c} /><Onboarding key={"o" + c.id} c={c} /><Convert key={"c" + c.id} c={c} onDone={() => qc.invalidateQueries({ queryKey: ["candidates"] })} /></>}
       {tab === "candidates" && !c && <><Card>
         <DataTable rows={list.data ?? []} rowKey={(x) => x.id} file="candidates" initialSort={{ key: "joining", dir: -1 }} empty="No candidates yet." onRow={(x) => select(x.id)}
