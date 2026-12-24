@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { and, desc, eq, gt, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { env } from "../env";
 import { wrap, parse, HttpError } from "./util";
@@ -9,8 +9,10 @@ import { encryptField, decryptField, hmac, maskTail, newToken } from "../lib/cry
 import { sendEmail } from "../lib/email";
 import { removeStoredFiles } from "../lib/files";
 import { renderLetter } from "../lib/letterHtml";
-import { LETTER_TYPES, COMPANY_DEFAULTS, OFFER_LETTER_TYPES, canCancelOffer, liveOffers, letterDownloadable, letterFileName, letterLabel, type CompanyProfile } from "../../shared/hr/letters";
-import { letterContext } from "../lib/letterContext";
+import { LETTER_TYPES, COMPANY_DEFAULTS, OFFER_LETTER_TYPES, canCancelOffer, liveOffers, SIGNATORY_KEYS, digitallySignable, signatoryLabel, letterDownloadable, letterFileName, letterLabel, type CompanyProfile } from "../../shared/hr/letters";
+import { letterContext, liveLetterParts } from "../lib/letterContext";
+import { letterSeats } from "../lib/letterSigners";
+import { signLetter } from "../lib/letterSignature";
 import { carryOfferConsents, offerConsentRecord } from "../lib/offerConsents";
 import { CONSENT_PURPOSES } from "../../shared/hr/misc";
 import { need, requireHr, idParam, dateStr } from "../lib/routeHelpers";
@@ -152,6 +154,7 @@ r.post("/candidates/:id/cancel-offer", wrap(async (req, res) => {
 const letterBody = z.object({
   type: z.enum(LETTER_TYPES), candidateId: z.string().uuid().optional(), employeeId: z.string().uuid().optional(),
   payload: z.record(z.unknown()).refine((p) => JSON.stringify(p).length < 20000, "Payload too large").default({}),
+  signatoryRole: z.enum(SIGNATORY_KEYS).nullable().optional(),
 }).refine((b) => !!b.candidateId !== !!b.employeeId, "Provide exactly one of candidateId or employeeId");
 
 r.get("/letters", wrap(async (req, res) => {
@@ -167,7 +170,8 @@ r.get("/letters", wrap(async (req, res) => {
   void scope;
   const cands = new Map((await db.select({ id: A.candidates.id, n: A.candidates.fullName }).from(A.candidates)).map((c) => [c.id, c.n]));
   const emps = new Map((await db.select({ id: A.employees.id, n: A.employees.fullName, code: A.employees.code }).from(A.employees)).map((e) => [e.id, e]));
-  res.json(rows.map((l) => ({ ...l, recipient: l.employeeId ? emps.get(l.employeeId)?.n ?? "" : l.candidateId ? cands.get(l.candidateId) ?? "" : "", recipientCode: l.employeeId ? emps.get(l.employeeId)?.code ?? null : null, recipientKind: l.employeeId ? "employee" : "candidate" })));
+  // The list shows who signed and when; the copies frozen with the signature stay on the server.
+  res.json(rows.map((l) => ({ ...l, signature: l.signature ? { role: l.signature.role, name: l.signature.name, email: l.signature.email, at: l.signature.at, hash: l.signature.hash } : null, recipient: l.employeeId ? emps.get(l.employeeId)?.n ?? "" : l.candidateId ? cands.get(l.candidateId) ?? "" : "", recipientCode: l.employeeId ? emps.get(l.employeeId)?.code ?? null : null, recipientKind: l.employeeId ? "employee" : "candidate" })));
 }));
 // Non-HR staff: own issued letters only.
 r.get("/me/letters", wrap(async (req, res) => {
@@ -183,9 +187,10 @@ r.post("/letters", wrap(async (req, res) => {
   const b = parse(letterBody, req.body);
   if (b.candidateId) { const [c] = await db.select({ id: A.candidates.id }).from(A.candidates).where(eq(A.candidates.id, b.candidateId)).limit(1); if (!c) throw new HttpError(404, "Candidate not found"); }
   if (b.employeeId) { const [e] = await db.select({ id: A.employees.id }).from(A.employees).where(eq(A.employees.id, b.employeeId)).limit(1); if (!e) throw new HttpError(404, "Employee not found"); }
+  if (b.signatoryRole) await checkSignatory(b.type, b.signatoryRole);
   const year = new Date().getUTCFullYear();
   const row = await db.transaction(async (tx) => {
-    const [ins] = await tx.insert(A.letters).values({ type: b.type, refNo: await allocLetterRef(tx, year), candidateId: b.candidateId, employeeId: b.employeeId, payload: b.payload, createdBy: req.actor!.email }).returning();
+    const [ins] = await tx.insert(A.letters).values({ type: b.type, refNo: await allocLetterRef(tx, year), candidateId: b.candidateId, employeeId: b.employeeId, payload: b.payload, signatoryRole: b.signatoryRole ?? null, createdBy: req.actor!.email }).returning();
     return ins;
   });
   await logAudit(req.actor!.email, "letter.create", "letter", row.id, { type: row.type, refNo: row.refNo });
@@ -239,11 +244,74 @@ r.post("/letters/:id/reject", wrap(async (req, res) => {
   res.json(row);
 }));
 
+// ---------- digital signature ----------
+/** A letter can be given a signatory only if its type is signable and someone is named for that role. */
+async function checkSignatory(type: string, role: (typeof SIGNATORY_KEYS)[number]) {
+  if (!digitallySignable(type)) throw new HttpError(400, "Digital signatures are available on offer letters and asset agreements");
+  if (!(await letterSeats()).find((s) => s.role === role)?.holder) throw new HttpError(409, `No one is set as ${signatoryLabel(role)} yet. The CEO can choose the person in Letters, Company details.`);
+}
+r.get("/letters/signatories", wrap(async (req, res) => {
+  need(req, "letters.read", "all");
+  const ceo = req.actor!.roles.has("super_admin");
+  res.json((await letterSeats()).map((s) => ({ role: s.role, label: s.label, holder: s.holder, mine: s.holder?.email === req.actor!.email, options: ceo ? s.options : [] })));
+}));
+/** The CEO names the person who signs as HR Head, Finance Head and CEO. */
+r.put("/letters/signatories", wrap(async (req, res) => {
+  need(req, "letters.read", "all");
+  if (!req.actor!.roles.has("super_admin")) throw new HttpError(403, "Only the CEO (super admin) can choose who signs letters");
+  const b = parse(z.object({ role: z.enum(SIGNATORY_KEYS), email: z.string().trim().toLowerCase().email().max(200).nullable() }).strict(), req.body);
+  if (b.email && !(await letterSeats()).find((s) => s.role === b.role)!.options.some((o) => o.email === b.email)) throw new HttpError(400, `That person does not have the access role needed to sign as ${signatoryLabel(b.role)}`);
+  if (b.email) await db.insert(A.letterSigners).values({ role: b.role, email: b.email, setBy: req.actor!.email }).onConflictDoUpdate({ target: A.letterSigners.role, set: { email: b.email, setBy: req.actor!.email, createdAt: new Date() } });
+  else await db.delete(A.letterSigners).where(eq(A.letterSigners.role, b.role));
+  await logAudit(req.actor!.email, "letters.signatory.set", "letter_signer", b.role, { email: b.email });
+  res.json({ ok: true });
+}));
+/** Choose, change or clear who signs a letter, any time before it is signed or issued. */
+r.put("/letters/:id/signatory", wrap(async (req, res) => {
+  need(req, "letters.generate", "all");
+  const b = parse(z.object({ role: z.enum(SIGNATORY_KEYS).nullable() }).strict(), req.body);
+  const id = idParam(req);
+  const [l] = await db.select({ type: A.letters.type, from: A.letters.signatoryRole }).from(A.letters).where(eq(A.letters.id, id)).limit(1);
+  if (!l) throw new HttpError(404, "Not found");
+  if (b.role) await checkSignatory(l.type, b.role);
+  const [row] = await db.update(A.letters).set({ signatoryRole: b.role })
+    .where(and(eq(A.letters.id, id), inArray(A.letters.status, ["draft", "pending_approval", "approved"]), isNull(A.letters.signature))).returning({ id: A.letters.id });
+  if (!row) throw new HttpError(409, "The signatory can be changed only before the letter is signed or issued");
+  await logAudit(req.actor!.email, "letter.signatory", "letter", id, { from: l.from, to: b.role });
+  res.json({ ok: true });
+}));
+/** Signs an approved letter. Only the person named for the chosen role can sign, from their own login. */
+r.post("/letters/:id/sign", wrap(async (req, res) => {
+  need(req, "letters.read", "all");
+  const id = idParam(req);
+  const [l] = await db.select().from(A.letters).where(eq(A.letters.id, id)).limit(1);
+  if (!l) throw new HttpError(404, "Not found");
+  if (!l.signatoryRole) throw new HttpError(409, "Choose who signs this letter first");
+  if (l.signature) throw new HttpError(409, "This letter is already signed");
+  if (l.status !== "approved") throw new HttpError(409, "A letter can be signed after the CEO approves it and before it is issued");
+  const holder = (await letterSeats()).find((s) => s.role === l.signatoryRole)?.holder;
+  if (!holder || holder.email !== req.actor!.email) throw new HttpError(403, holder ? `Only ${holder.name} can sign this letter as ${signatoryLabel(l.signatoryRole)}` : `No one is set as ${signatoryLabel(l.signatoryRole)}`);
+  const payload = (l.payload ?? {}) as Record<string, unknown>;
+  const snapshot = { recipientName: (await recipientName(l)).name, ...(await liveLetterParts(payload)) };
+  const signature = signLetter({ type: l.type, refNo: l.refNo, payload }, { role: l.signatoryRole, name: holder.name, email: holder.email, at: new Date().toISOString(), snapshot });
+  // The terms cannot change once approved; this also stops a double signature or a signatory changed in between.
+  const [row] = await db.update(A.letters).set({ signature })
+    .where(and(eq(A.letters.id, id), eq(A.letters.status, "approved"), eq(A.letters.signatoryRole, l.signatoryRole), isNull(A.letters.signature))).returning({ id: A.letters.id });
+  if (!row) throw new HttpError(409, "This letter changed while you were signing. Open it again.");
+  await logAudit(req.actor!.email, "letter.sign", "letter", id, { type: l.type, refNo: l.refNo, role: l.signatoryRole, hash: signature.hash });
+  res.json({ hash: signature.hash, at: signature.at });
+}));
+
 r.post("/letters/:id/issue", wrap(async (req, res) => {
   need(req, "letters.generate", "all");
+  const id = idParam(req);
   const [row] = await db.update(A.letters).set({ status: "issued", issuedBy: req.actor!.email, issuedAt: new Date() })
-    .where(and(eq(A.letters.id, idParam(req)), eq(A.letters.status, "approved"))).returning();
-  if (!row) throw new HttpError(409, "A letter can be issued only after the CEO approves it");
+    .where(and(eq(A.letters.id, id), eq(A.letters.status, "approved"), or(isNull(A.letters.signatoryRole), isNotNull(A.letters.signature)))).returning();
+  if (!row) {
+    const [l] = await db.select({ status: A.letters.status, role: A.letters.signatoryRole }).from(A.letters).where(eq(A.letters.id, id)).limit(1);
+    if (l?.status === "approved" && l.role) throw new HttpError(409, `This letter is waiting for the ${signatoryLabel(l.role)} to sign it digitally`);
+    throw new HttpError(409, "A letter can be issued only after the CEO approves it");
+  }
   if (row.candidateId && OFFER_LETTER_TYPES.includes(row.type)) {
     // A new offer also brings back a candidate whose earlier offer was cancelled.
     const from = row.type === "internship_offer" ? ["cancelled"] : ["new", "cancelled"];
@@ -322,9 +390,9 @@ r.get("/letters/employees", wrap(async (req, res) => {
 /** Preview a letter that is not saved yet, for the form's live preview. */
 r.post("/letters/preview", wrap(async (req, res) => {
   need(req, "letters.generate", "all");
-  const b = parse(z.object({ type: z.enum(LETTER_TYPES), name: z.string().max(200).optional(), payload: z.record(z.unknown()).optional() }), req.body);
+  const b = parse(z.object({ type: z.enum(LETTER_TYPES), name: z.string().max(200).optional(), payload: z.record(z.unknown()).optional(), signatoryRole: z.enum(SIGNATORY_KEYS).nullable().optional() }), req.body);
   const payload = b.payload ?? {};
-  const ctx = await letterContext({ type: b.type, payload });
+  const ctx = await letterContext({ type: b.type, payload, signatoryRole: digitallySignable(b.type) ? b.signatoryRole : null });
   res.type("html").send(renderLetter({ type: b.type, refNo: "CMPZ/HR/PREVIEW", name: b.name ?? "", issuedAt: null, status: "draft", payload, ...ctx }));
 }));
 
@@ -350,7 +418,7 @@ async function readableLetter(req: Parameters<typeof need>[0], opts: { download:
 }
 async function letterHtml(l: typeof A.letters.$inferSelect, who: { name: string }) {
   const payload = (l.payload ?? {}) as Record<string, unknown>;
-  return renderLetter({ type: l.type, refNo: l.refNo, name: who.name, issuedAt: l.issuedAt, status: l.status, payload, approvedAt: l.approvedAt, ...(await letterContext({ type: l.type, payload, candidateId: l.candidateId, employeeId: l.employeeId, status: l.status })) });
+  return renderLetter({ type: l.type, refNo: l.refNo, name: who.name, issuedAt: l.issuedAt, status: l.status, payload, approvedAt: l.approvedAt, ...(await letterContext({ type: l.type, payload, candidateId: l.candidateId, employeeId: l.employeeId, status: l.status, refNo: l.refNo, signatoryRole: l.signatoryRole, signature: l.signature })) });
 }
 
 r.get("/letters/:id/html", wrap(async (req, res) => {

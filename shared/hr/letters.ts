@@ -56,6 +56,21 @@ export const LETTER_TYPES = LETTER_DEFS.map((d) => d.type) as [string, ...string
 export const letterDef = (type: string) => LETTER_DEFS.find((d) => d.type === type);
 export const letterLabel = (type: string) => letterDef(type)?.label ?? type;
 
+/**
+ * People who can digitally sign a letter. `access` is the role in Roles and access that the signer must hold.
+ * The person for each is named by the CEO in Letters, Company details.
+ */
+export const SIGNATORY_ROLES = [
+  { key: "hr_head", label: "HR Head", access: "hr_admin" },
+  { key: "finance_head", label: "Finance Head", access: "finance_signatory" },
+  { key: "ceo", label: "CEO", access: "super_admin" },
+] as const;
+export type SignatoryRole = (typeof SIGNATORY_ROLES)[number]["key"];
+export const SIGNATORY_KEYS = SIGNATORY_ROLES.map((s) => s.key) as [SignatoryRole, ...SignatoryRole[]];
+export const signatoryLabel = (role: string) => SIGNATORY_ROLES.find((s) => s.key === role)?.label ?? role;
+/** Letters that offer a digital signature: the offers and the asset agreement. */
+export const digitallySignable = (type: string) => ["offer_short", "offer_full", "internship_offer", "asset_contract"].includes(type);
+
 /** Company details printed on every letter. Editable in Letters, Company details. */
 export type CompanyProfile = {
   legalName: string; brandName: string; registeredAddress: string; website: string; email: string; cin: string;

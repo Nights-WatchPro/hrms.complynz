@@ -110,7 +110,7 @@ async function renderSet(link: { letterId: string; letterIds: string[] | null })
   let name = "";
   if (first.candidateId) { const [c] = await db.select({ n: A.candidates.fullName }).from(A.candidates).where(eq(A.candidates.id, first.candidateId)).limit(1); name = c?.n ?? ""; }
   else if (first.employeeId) { const [e] = await db.select({ n: A.employees.fullName }).from(A.employees).where(eq(A.employees.id, first.employeeId)).limit(1); name = e?.n ?? ""; }
-  const letters = await Promise.all(set.map(async (l) => { const payload = (l.payload ?? {}) as Record<string, unknown>; return { id: l.id, type: l.type, refNo: l.refNo, html: renderLetter({ type: l.type, refNo: l.refNo, name, issuedAt: l.issuedAt, status: "issued", payload, approvedAt: l.approvedAt, ...(await letterContext({ type: l.type, payload })) }) }; }));
+  const letters = await Promise.all(set.map(async (l) => { const payload = (l.payload ?? {}) as Record<string, unknown>; return { id: l.id, type: l.type, refNo: l.refNo, html: renderLetter({ type: l.type, refNo: l.refNo, name, issuedAt: l.issuedAt, status: "issued", payload, approvedAt: l.approvedAt, ...(await letterContext({ type: l.type, payload, refNo: l.refNo, signatoryRole: l.signatoryRole, signature: l.signature })) }) }; }));
   const html = letters.map((l) => l.html).join("\n");
   return { letters, html, contentHash: sha256(html), nameNormalised: name.trim().toLowerCase().replace(/\s+/g, " ") };
 }

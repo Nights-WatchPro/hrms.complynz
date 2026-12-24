@@ -1,3 +1,5 @@
+import type { SignatoryRole } from "../../shared/hr/letters";
+import type { LetterSignature } from "../lib/letterSignature";
 import { pgTable, uuid, text, integer, boolean, timestamp, date, jsonb, index, uniqueIndex, serial } from "drizzle-orm/pg-core";
 
 const id = () => uuid("id").primaryKey().defaultRandom();
@@ -125,6 +127,12 @@ export const letters = pgTable("hr_letters", {
   // CEO approval: draft -> pending_approval -> approved -> issued. A rejection returns it to draft with a note.
   createdBy: text("created_by"), submittedBy: text("submitted_by"), submittedAt: timestamp("submitted_at", { withTimezone: true }),
   approvedBy: text("approved_by"), approvedAt: timestamp("approved_at", { withTimezone: true }), reviewNote: text("review_note"),
+  // Digital signature: who should sign (hr_head | finance_head | ceo; null for none), and the signature once made.
+  signatoryRole: text("signatory_role").$type<SignatoryRole>(), signature: jsonb("signature").$type<LetterSignature>(),
+});
+/** The person named for each letter signatory: HR Head, Finance Head, CEO. */
+export const letterSigners = pgTable("hr_letter_signers", {
+  role: text("role").$type<SignatoryRole>().primaryKey(), email: text("email").notNull(), setBy: text("set_by").notNull(), createdAt: created(),
 });
 /** Company details printed on letters (one row). */
 export const companyProfile = pgTable("hr_company_profile", {

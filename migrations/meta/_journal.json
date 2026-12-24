@@ -155,6 +155,13 @@
       "when": 1797318644260,
       "tag": "0021_birthday_celebrations",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798091477461,
+      "tag": "0022_letter_digital_signature",
+      "breakpoints": true
     }
   ]
 }
